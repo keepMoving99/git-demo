@@ -1,0 +1,81 @@
+:root {
+  font-family: Inter, "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #17243a;
+  background: #f3f6fb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* { box-sizing: border-box; }
+body { min-width: 320px; min-height: 100vh; margin: 0; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .58; }
+
+.page-shell { width: min(760px, calc(100% - 40px)); margin: 0 auto; padding: 64px 0 36px; }
+.hero { margin-bottom: 30px; }
+.eyebrow, .section-label { margin: 0; color: #617394; font-size: 11px; font-weight: 700; letter-spacing: .16em; }
+.hero h1 { margin: 15px 0 8px; font-size: clamp(30px, 6vw, 44px); line-height: 1.2; letter-spacing: -.045em; }
+.hero-copy { margin: 0; color: #71809a; font-size: 15px; }
+
+.auth-card, .task-panel { overflow: hidden; border: 1px solid #e5eaf2; border-radius: 20px; background: #fff; box-shadow: 0 18px 55px rgb(36 58 94 / 8%); }
+.auth-card { width: min(100%, 480px); margin: 0 auto; padding: 28px; }
+.auth-heading h2 { margin: 9px 0 5px; font-size: 23px; }
+.auth-heading > p:last-child { margin: 0; color: #71809a; font-size: 14px; }
+.auth-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 23px 0; padding: 4px; border-radius: 12px; background: #f1f4f9; }
+.auth-switch button { padding: 9px; border: 0; border-radius: 9px; background: transparent; color: #677793; }
+.auth-switch button.selected { background: #fff; color: #24477f; box-shadow: 0 1px 5px rgb(33 54 88 / 12%); }
+.auth-form { display: grid; gap: 9px; }
+.auth-form label { margin-top: 7px; color: #43536e; font-size: 13px; font-weight: 600; }
+.auth-form input, .create-form input { width: 100%; min-width: 0; padding: 12px 13px; border: 1px solid #dce4ef; border-radius: 10px; outline: none; background: #fff; color: #17243a; }
+.auth-form input:focus, .create-form input:focus { border-color: #7898df; box-shadow: 0 0 0 3px rgb(86 125 212 / 12%); }
+.auth-form input::placeholder, .create-form input::placeholder { color: #9aa7ba; }
+.primary-button { padding: 11px 16px; border: 0; border-radius: 10px; background: #3c63bf; color: #fff; font-weight: 600; }
+.primary-button:hover:not(:disabled) { background: #3156ad; }
+.full-width { width: 100%; margin-top: 12px; }
+.auth-note { margin: 18px 0 0; color: #8290a5; font-size: 12px; text-align: center; }
+
+.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px 28px 20px; border-bottom: 1px solid #edf0f5; }
+.panel-heading h2 { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; font-size: 20px; }
+.total-count { display: grid; width: 25px; height: 25px; place-items: center; border-radius: 9px; background: #edf2ff; color: #4167c9; font-size: 12px; }
+.account-actions { display: flex; align-items: center; gap: 10px; }
+.user-chip { max-width: 170px; overflow: hidden; padding: 7px 11px; border-radius: 20px; background: #edf2ff; color: #4167c9; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.quiet-button { padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: #657692; }
+.quiet-button:hover { background: #f3f6fb; }
+.create-form { display: flex; gap: 10px; padding: 20px 28px; border-bottom: 1px solid #edf0f5; }
+.create-form input { flex: 1; }
+.task-list { margin: 0; padding: 0 28px; list-style: none; }
+.task-row { display: flex; align-items: center; gap: 14px; min-height: 82px; border-bottom: 1px solid #edf0f5; }
+.task-row:last-child { border-bottom: 0; }
+.check-button { display: grid; flex: 0 0 22px; width: 22px; height: 22px; place-items: center; padding: 0; border: 1.5px solid #c7d1e1; border-radius: 7px; background: #fff; color: #fff; }
+.check-button.checked { border-color: #438b65; background: #438b65; }
+.task-info { flex: 1; min-width: 0; }
+.task-info h3 { overflow-wrap: anywhere; margin: 0 0 5px; font-size: 15px; font-weight: 600; }
+.task-info h3.crossed { color: #8995a8; text-decoration: line-through; }
+.task-info p { margin: 0; color: #929fb3; font-size: 12px; }
+.status { padding: 6px 9px; border-radius: 20px; font-size: 11px; white-space: nowrap; }
+.status-done { background: #eaf7f0; color: #32835c; }
+.status-pending { background: #fff5e7; color: #a96c13; }
+.delete-button { padding: 7px 9px; border: 0; border-radius: 8px; background: transparent; color: #9b6470; font-size: 12px; }
+.delete-button:hover { background: #fff1f2; color: #a43f51; }
+.message { margin: 0; padding: 28px; color: #73819a; font-size: 14px; }
+.error-message { margin: 10px 0; padding: 11px 13px; border: 1px solid #f2caca; border-radius: 10px; background: #fff7f7; color: #9b3f3f; font-size: 13px; }
+.page-error { margin: 0 28px 12px; }
+.summary { display: flex; justify-content: space-between; gap: 12px; padding: 13px 28px; border-top: 1px solid #edf0f5; color: #7b89a0; font-size: 12px; }
+.page-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 17px; color: #8794a9; font-size: 12px; }
+.page-footer code { color: #52688c; }
+
+@media (max-width: 560px) {
+  .page-shell { width: min(100% - 28px, 760px); padding-top: 42px; }
+  .auth-card { padding: 22px; }
+  .panel-heading, .task-list { padding-right: 18px; padding-left: 18px; }
+  .create-form { padding-right: 18px; padding-left: 18px; }
+  .task-row { gap: 10px; }
+  .task-info h3 { font-size: 14px; }
+  .status { display: none; }
+  .page-error { margin-right: 18px; margin-left: 18px; }
+  .summary { padding-right: 18px; padding-left: 18px; }
+  .page-footer { flex-wrap: wrap; }
+}
