@@ -1,0 +1,117 @@
+project:
+  type: admin-system
+  language: zh-CN
+  encoding: utf-8
+  source_root: src
+
+stack:
+  vue: 3
+  typescript: true
+  vite: true
+  pinia: true
+  vue_router: true
+  element_plus: true
+  unocss: true
+  scss: true
+  axios: true
+  composition_api: true
+  script_setup: true
+
+aliases:
+  '@': src
+  '#': types
+  '_c': config
+
+must_use:
+  request_entry: '@/service/http'
+  pagination_hook: '@/hooks/useList'
+  query_form: '@/components/CommonQueryForm'
+  modal_components:
+    - '@/components/CommonDialog'
+    - '@/components/CommonPopup'
+  dict_hooks:
+    - '@/hooks/useQueryDict'
+    - '@/hooks/useDictList'
+  download_hooks:
+    - '@/hooks/useDownload'
+    - '@/hooks/useTemplateDownload'
+  route_modules: '@/router/asyncRoutesModules'
+  permission_directive: 'v-btn-permission'
+
+before_coding:
+  - inspect_same_domain_views
+  - inspect_related_api_module
+  - inspect_common_components
+  - inspect_existing_hooks
+  - inspect_route_module_when_page_changes
+  - inspect_permission_pattern_when_buttons_change
+  - when_reference_file_and_ui_image_are_provided_use_reference_file_layout_components_and_dimensions_as_primary
+
+rules:
+  use_script_setup: true
+  use_composition_api: true
+  no_options_api_for_new_code: true
+  no_new_axios_instance: true
+  no_direct_axios_in_views: true
+  no_new_router_instance: true
+  no_page_level_permission_reimplementation: true
+  no_unnecessary_dom_manipulation: true
+  no_demo_code: true
+  prefer_existing_components: true
+  reference_file_primary_when_combined_with_ui_image: true
+  ui_image_replaces_content_not_reference_layout_or_component_sizing: true
+  prefer_existing_hooks: true
+  preserve_utf8_chinese: true
+  no_unicode_escape_for_chinese: true
+  no_gbk_or_ansi: true
+
+typing:
+  no_new_bare_any: true
+  prefer_interfaces_for_api: true
+  prefer_unknown_over_any: true
+  props_must_be_typed: true
+  emits_must_be_typed: true
+
+route_meta_required:
+  top_level:
+    - title
+    - icon
+    - rank
+  list_page:
+    - hidden
+    - title
+    - activeMenu
+    - icon
+    - menuName
+  detail_page:
+    hidden: true
+    required:
+      - title
+      - activeMenu
+      - menuName
+
+validation:
+  code_change:
+    proactive: false
+    run_only_when_user_requests: true
+    examples:
+      - 'npm run build'
+      - 'npx vue-tsc --noEmit'
+      - 'lint'
+      - 'tests'
+  docs_only:
+    build_required: false
+
+patterns:
+  - crud
+  - api-module
+  - query-form
+  - table
+  - form-dialog
+  - drawer-detail
+  - route-module
+  - permission
+  - pinia-store
+  - download-upload
+  - charts
+  - error-handling

@@ -1,0 +1,95 @@
+skill:
+  name: vue3-ts-vite-admin
+  version: 2.1.0
+  entry: skills/vue3-ts-vite-admin/SKILL.md
+  target_agents:
+    - Codex
+    - Claude Code
+    - Kimi Code
+    - Qwen Code
+    - Cursor
+    - GitHub Copilot
+    - Windsurf
+    - RooCode
+
+adapters:
+  common: AGENTS.md
+  claude_memory: CLAUDE.md
+  qwen_memory: QWEN.md
+  qwen_skill: .qwen/skills/vue3-ts-vite-admin/SKILL.md
+  copilot: .github/copilot-instructions.md
+  cursor_rule: .cursor/rules/vue3-ts-vite-admin.mdc
+  windsurf_rule: .windsurf/rules/vue3-ts-vite-admin.md
+  claude_skill: .claude/skills/vue3-ts-vite-admin/SKILL.md
+  generic_skill: .agents/skills/vue3-ts-vite-admin/SKILL.md
+
+context:
+  project_type: 后台管理系统
+  source_root: src
+  language: zh-CN
+  encoding: utf-8
+  ui_library: Element Plus
+  style:
+    - UnoCSS
+    - SCSS
+    - CSS variables
+
+stack:
+  - vue3
+  - typescript
+  - vite
+  - pinia
+  - vue-router
+  - element-plus
+  - unocss
+  - axios
+  - composition-api
+  - script-setup
+
+canonical_files:
+  request: src/service/http.ts
+  request_core: src/service/request/index.ts
+  router: src/router/index.ts
+  permission_guard: src/router/permission.ts
+  dynamic_routes: src/router/asyncRoutesModules
+  dynamic_routes_loader: src/router/asyncRoutesModules/index.ts
+  async_routes_store: src/store/modules/asyncRoutes.ts
+  user_store: src/store/modules/user.ts
+  list_hook: src/hooks/useList/index.ts
+  query_form: src/components/CommonQueryForm/index.vue
+  dialog: src/components/CommonDialog/index.vue
+  popup: src/components/CommonPopup/index.vue
+
+workflow:
+  before_coding:
+    - read AGENTS.md
+    - read skills/vue3-ts-vite-admin/SKILL.md
+    - inspect_same_domain_views
+    - inspect_related_api_file
+    - inspect_existing_common_components
+    - inspect_existing_hooks
+  during_coding:
+    - reuse_existing_request_layer
+    - reuse_common_query_form
+    - reuse_use_list
+    - reuse_common_dialog_or_popup
+    - reuse_dict_and_download_hooks
+    - preserve_route_permission_pattern
+    - when_reference_file_and_ui_image_are_provided_keep_reference_layout_dimensions_components_and_styles
+    - use_ui_image_for_content_fields_copy_and_data_replacement
+  after_coding:
+    - do_not_run_validation_unless_user_requests
+    - self_check_edited_code_structure_and_syntax
+    - summarize_files_patterns_and_note_validation_not_run_by_convention
+
+forbid:
+  - create_new_axios_instance
+  - direct_axios_in_vue
+  - create_new_router
+  - use_options_api_for_new_code
+  - raw_any_in_new_code
+  - duplicate_pagination_logic
+  - duplicate_modal_component
+  - hardcode_permission_logic
+  - escape_chinese_to_unicode
+  - produce_gbk_or_ansi_files
