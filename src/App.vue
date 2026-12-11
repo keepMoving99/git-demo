@@ -1,5 +1,26 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { createApiRequest } from './api/request.js'
+import { createTaskApi } from './api/tasks.js'
+import QuickCapture from './components/QuickCapture.vue'
+import LegacyScheduleRepair from './components/LegacyScheduleRepair.vue'
+import TaskCard from './components/TaskCard.vue'
+import TaskEditorDialog from './components/TaskEditorDialog.vue'
+import { useReminderNotifications } from './composables/useReminderNotifications.js'
+import { parseQuickCapture } from './utils/quickCaptureParser.js'
+import {
+  dateKey,
+  dateLabel,
+  endOfToday,
+  formatDuration,
+  formatDateTime,
+  formatLongDate,
+  formatTaskDue,
+  inputDateTime,
+  isTaskForToday as isTaskForDate,
+  isTaskOverdue,
+  localDateTime,
+} from './utils/taskDisplay.js'
 
 const username = ref('')
 const password = ref('')
@@ -12,18 +33,22 @@ const filter = ref('inbox')
 const searchQuery = ref('')
 const quickCapture = ref('')
 const dailyCapacityMinutes = ref(240)
-const pushEnabled = ref(false)
-const serviceWorkerRegistration = ref(null)
 const authError = ref('')
 const pageError = ref('')
 const formError = ref('')
 const toast = ref('')
 const loading = ref(false)
 const savingTask = ref(false)
+const savingQuickTask = ref(false)
+const repairingLegacyTasks = ref(false)
 const taskDialogOpen = ref(false)
 const editingTaskId = ref(null)
 const searchInput = ref(null)
-const reminderPermission = ref(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
+const apiRequest = createApiRequest({
+  getAccessToken: () => accessToken.value,
+  onUnauthorized: logout,
+})
+const taskApi = createTaskApi(apiRequest)
 const taskForm = reactive({
   title: '',
   description: '',
@@ -39,11 +64,28 @@ const taskForm = reactive({
   customReminderAt: '',
 })
 
-let reminderTimer
 let clockTimer
 let toastTimer
 const now = ref(new Date())
 const todayKey = computed(() => dateKey(now.value))
+const legacyScheduleCandidates = computed(() => tasks.value
+  .filter((task) => !task.completed && !task.skipped && !task.startAt && !task.dueAt && !task.reminderAt)
+  .map((task) => {
+    const reference = task.plannedDate ? new Date(task.plannedDate + 'T00:00:00') : now.value
+    const parsed = parseQuickCapture(task.title, reference)
+    if (!parsed.startAt || !parsed.reminderAt || !parsed.title || parsed.title === task.title) return null
+    return {
+      id: task.id,
+      source: task,
+      title: parsed.title,
+      startAt: parsed.startAt,
+      displayTime: formatDateTime(parsed.startAt),
+      reminderAt: parsed.reminderAt,
+      plannedDate: task.plannedDate || parsed.plannedDate,
+      recurrenceRule: task.recurrenceRule || parsed.recurrenceRule,
+    }
+  })
+  .filter(Boolean))
 const openTasks = computed(() => tasks.value.filter((task) => !task.completed))
 const completedTasks = computed(() => tasks.value.filter((task) => task.completed))
 const dueTodayTasks = computed(() => tasks.value.filter((task) => !task.completed && !task.skipped && isTaskForToday(task)))
@@ -82,8 +124,11 @@ const visibleTasks = computed(() => {
   const result = tasks.value.filter((task) => {
     if (filter.value === 'inbox' && task.completed) return false
     if (filter.value === 'today' && (!isTaskForToday(task) || task.completed)) return false
-    if (filter.value === 'upcoming' && ((!task.dueAt || new Date(task.dueAt) <= endOfToday(now.value))
-      && (!task.plannedDate || task.plannedDate <= todayKey.value) || task.completed)) return false
+    if (filter.value === 'upcoming' && (!(
+      (task.dueAt && new Date(task.dueAt) > endOfToday(now.value))
+      || (task.startAt && new Date(task.startAt) > endOfToday(now.value))
+      || (task.plannedDate && task.plannedDate > todayKey.value)
+    ) || task.completed)) return false
     if (filter.value === 'overdue' && (!task.dueAt || new Date(task.dueAt) >= now.value || task.completed)) return false
     if (filter.value === 'completed' && !task.completed) return false
     if (filter.value === 'review') return false
@@ -97,80 +142,21 @@ const visibleTasks = computed(() => {
       if (b.focusRank == null) return -1
       return a.focusRank - b.focusRank
     }
-    if (!a.dueAt && !b.dueAt) return b.id - a.id
-    if (!a.dueAt) return 1
-    if (!b.dueAt) return -1
-    return new Date(a.dueAt) - new Date(b.dueAt)
+    const aScheduledAt = a.dueAt || a.startAt
+    const bScheduledAt = b.dueAt || b.startAt
+    if (!aScheduledAt && !bScheduledAt) return b.id - a.id
+    if (!aScheduledAt) return 1
+    if (!bScheduledAt) return -1
+    return new Date(aScheduledAt) - new Date(bScheduledAt)
   })
 })
 
-function dateKey(value) {
-  const date = value instanceof Date ? value : new Date(value)
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
-}
-
-function endOfToday(value) {
-  const date = new Date(value)
-  date.setHours(23, 59, 59, 999)
-  return date
-}
-
 function isTaskForToday(task) {
-  return (task.plannedDate === todayKey.value)
-    || [task.startAt, task.dueAt].some((value) => value && dateKey(value) === todayKey.value)
-}
-
-function formatDateTime(value) {
-  if (!value) return ''
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(new Date(value))
-}
-
-function formatLongDate(value) {
-  return new Intl.DateTimeFormat('zh-CN', { weekday: 'long', month: 'long', day: 'numeric' }).format(value)
+  return isTaskForDate(task, todayKey.value)
 }
 
 function dueLabel(task) {
-  if (task.skipped) return '本次已跳过'
-  if (task.completed) return '已完成'
-  if (!task.dueAt) return task.startAt ? '开始于 ' + formatDateTime(task.startAt) : '未安排时间'
-  const due = new Date(task.dueAt)
-  if (due < now.value) return '已逾期 · ' + formatDateTime(task.dueAt)
-  if (dateKey(due) === todayKey.value) {
-    return '今天 ' + new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(due)
-  }
-  const tomorrow = new Date(now.value)
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  if (dateKey(due) === dateKey(tomorrow)) {
-    return '明天 ' + new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(due)
-  }
-  return formatDateTime(task.dueAt)
-}
-
-function recurrenceLabel(rule) {
-  return ({ DAILY: '每天', WEEKDAYS: '每个工作日', WEEKLY: '每周', BIWEEKLY: '每两周', MONTHLY: '每月', YEARLY: '每年' })[rule] || ''
-}
-
-function formatDuration(minutes) {
-  const value = Number(minutes) || 30
-  return value >= 60 ? (value % 60 ? Math.floor(value / 60) + '小时' + value % 60 + '分' : value / 60 + '小时') : value + '分钟'
-}
-
-function dateLabel(value) {
-  if (!value) return ''
-  const date = new Date(value + 'T00:00:00')
-  return new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(date)
-}
-
-function localDateTime(date) {
-  const pad = (value) => String(value).padStart(2, '0')
-  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
-    + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes())
-}
-
-function inputDateTime(value) {
-  return value ? String(value).slice(0, 16) : ''
+  return formatTaskDue(task, now.value)
 }
 
 function showToast(message) {
@@ -179,21 +165,23 @@ function showToast(message) {
   toastTimer = setTimeout(() => { toast.value = '' }, 3600)
 }
 
-async function apiRequest(path, options = {}) {
-  const headers = new Headers(options.headers || {})
-  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
-  if (accessToken.value) headers.set('Authorization', 'Bearer ' + accessToken.value)
-  const response = await fetch(path, { ...options, headers })
-  if (response.status === 204) return null
-  const contentType = response.headers.get('content-type') || ''
-  const payload = contentType.includes('application/json') ? await response.json() : null
-  if (response.status === 401 && accessToken.value) {
-    logout()
-    throw new Error('登录已过期，请重新登录')
-  }
-  if (!response.ok) throw new Error(payload?.detail || payload?.message || '请求失败（HTTP ' + response.status + '）')
-  return payload
-}
+const {
+  pushEnabled,
+  backgroundPushAvailable,
+  serviceWorkerRegistration,
+  reminderPermission,
+  restorePushState,
+  enableNotifications,
+  disableNotifications,
+  startReminderPolling,
+  stopReminderPolling,
+  pollReminders,
+} = useReminderNotifications({
+  request: apiRequest,
+  taskApi,
+  getAccessToken: () => accessToken.value,
+  showToast,
+})
 
 async function submitAuth() {
   loading.value = true
@@ -223,7 +211,7 @@ async function submitAuth() {
 async function loadTasks() {
   pageError.value = ''
   try {
-    tasks.value = await apiRequest('/api/tasks')
+    tasks.value = await taskApi.listTasks()
   } catch (error) {
     pageError.value = error.message
   }
@@ -236,23 +224,6 @@ async function loadAuxiliaryData() {
   ])
   if (templateResult.status === 'fulfilled') templates.value = templateResult.value
   if (preferenceResult.status === 'fulfilled') dailyCapacityMinutes.value = preferenceResult.value.dailyCapacityMinutes || 240
-}
-
-async function restorePushState() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
-  try {
-    serviceWorkerRegistration.value = await navigator.serviceWorker.register('/sw.js')
-    const vapid = await apiRequest('/api/push/vapid-public-key')
-    if (!vapid.enabled || !vapid.publicKey) return
-    if (reminderPermission.value !== 'granted') return
-    const subscription = await serviceWorkerRegistration.value.pushManager.getSubscription()
-    if (!subscription) return
-    await apiRequest('/api/push/subscriptions', { method: 'POST', body: JSON.stringify(subscription.toJSON()) })
-    pushEnabled.value = true
-  } catch (error) {
-    pushEnabled.value = false
-    if (error.message !== '登录已过期，请重新登录') pageError.value = '后台提醒暂不可用，应用打开时仍会检查提醒。'
-  }
 }
 
 function resetTaskForm() {
@@ -288,7 +259,8 @@ function openTaskDialog(task = null) {
     if (!task.reminderAt) {
       taskForm.reminderMode = 'none'
     } else {
-      const minutes = Math.round((new Date(task.dueAt) - new Date(task.reminderAt)) / 60000)
+      const reminderBoundary = task.dueAt || task.startAt
+      const minutes = reminderBoundary ? Math.round((new Date(reminderBoundary) - new Date(task.reminderAt)) / 60000) : NaN
       taskForm.reminderMode = [0, 10, 60, 1440].includes(minutes) ? String(minutes) : 'custom'
     }
   }
@@ -302,17 +274,19 @@ function closeTaskDialog() {
 }
 
 function reminderValue() {
-  if (!taskForm.dueAt || taskForm.reminderMode === 'none') return null
+  const scheduledAt = taskForm.dueAt || taskForm.startAt
+  if (!scheduledAt || taskForm.reminderMode === 'none') return null
   if (taskForm.reminderMode === 'custom') return taskForm.customReminderAt || null
-  const due = new Date(taskForm.dueAt)
+  const due = new Date(scheduledAt)
   due.setMinutes(due.getMinutes() - Number(taskForm.reminderMode))
   return localDateTime(due)
 }
 
 function chooseReminder(value) {
   taskForm.reminderMode = value
-  if (value === 'custom' && taskForm.dueAt && !taskForm.customReminderAt) {
-    const suggested = new Date(taskForm.dueAt)
+  const scheduledAt = taskForm.dueAt || taskForm.startAt
+  if (value === 'custom' && scheduledAt && !taskForm.customReminderAt) {
+    const suggested = new Date(scheduledAt)
     suggested.setMinutes(suggested.getMinutes() - 10)
     taskForm.customReminderAt = localDateTime(suggested)
   }
@@ -366,118 +340,73 @@ async function deleteTemplate() {
   }
 }
 
-function parseQuickCapture(source) {
-  let title = source.trim()
-  const result = { plannedDate: null, dueAt: null, reminderAt: null, estimatedMinutes: 30, recurrenceRule: null, priority: 'MEDIUM' }
-  const base = new Date(now.value)
-  base.setHours(0, 0, 0, 0)
-  const remove = (pattern) => {
-    const match = title.match(pattern)
-    if (match) title = title.replace(match[0], ' ').trim()
-    return match
-  }
-
-  const recurrencePatterns = [
-    [/每个工作日|工作日重复/, 'WEEKDAYS'], [/每两周/, 'BIWEEKLY'], [/每天|每日/, 'DAILY'],
-    [/每周/, 'WEEKLY'], [/每月/, 'MONTHLY'], [/每年/, 'YEARLY'],
-  ]
-  for (const [pattern, rule] of recurrencePatterns) {
-    if (remove(pattern)) { result.recurrenceRule = rule; break }
-  }
-
-  const weekdayIndex = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 }
-  const nextWeekday = remove(/下周([一二三四五六日天])/)
-  if (nextWeekday) {
-    const monday = new Date(base)
-    monday.setDate(monday.getDate() + 7 - ((monday.getDay() + 6) % 7))
-    monday.setDate(monday.getDate() + weekdayIndex[nextWeekday[1]])
-    base.setTime(monday.getTime())
-    result.plannedDate = dateKey(base)
-  } else {
-    const weekday = remove(/周([一二三四五六日天])/)
-    if (weekday) {
-      const delta = (weekdayIndex[weekday[1]] - ((base.getDay() + 6) % 7) + 7) % 7 || 7
-      base.setDate(base.getDate() + delta)
-      result.plannedDate = dateKey(base)
-    } else {
-      const monthDay = remove(/(\d{1,2})月(\d{1,2})日/)
-      if (monthDay) {
-        const year = now.value.getFullYear()
-        base.setFullYear(year, Number(monthDay[1]) - 1, Number(monthDay[2]))
-        if (dateKey(base) < todayKey.value) base.setFullYear(year + 1)
-        result.plannedDate = dateKey(base)
-      } else if (remove(/后天/)) {
-        base.setDate(base.getDate() + 2)
-        result.plannedDate = dateKey(base)
-      } else if (remove(/明天/)) {
-        base.setDate(base.getDate() + 1)
-        result.plannedDate = dateKey(base)
-      } else if (remove(/今天|今日/)) {
-        result.plannedDate = dateKey(base)
-      }
-    }
-  }
-
-  const duration = remove(/(\d+)\s*小时(?:\s*(\d+)\s*分钟?)?|((\d+)\s*(分钟|分|钟头))/)
-  if (duration) {
-    const minutes = duration[1]
-      ? Number(duration[1]) * 60 + Number(duration[2] || 0)
-      : Number(duration[4]) * (duration[5] === '钟头' ? 60 : 1)
-    result.estimatedMinutes = Math.min(1440, Math.max(5, minutes))
-  }
-  if (remove(/高优先级|优先级高/)) result.priority = 'HIGH'
-  else if (remove(/低优先级|优先级低/)) result.priority = 'LOW'
-  const reminderPhrase = remove(/提醒我|提醒一下|提醒/)
-  const wantsReminder = Boolean(reminderPhrase)
-
-  let hour = null
-  let minute = 0
-  const clock = remove(/(上午|早上|中午|下午|晚上)?\s*(\d{1,2})(?:点|时)(半|\d{1,2}分?)?/) 
-  if (clock) {
-    hour = Number(clock[2])
-    minute = clock[3] === '半' ? 30 : Number((clock[3] || '').replace('分', '') || 0)
-    if (['下午', '晚上'].includes(clock[1]) && hour < 12) hour += 12
-    if (clock[1] === '中午' && hour < 11) hour += 12
-    if (['上午', '早上'].includes(clock[1]) && hour === 12) hour = 0
-  } else {
-    const colonClock = remove(/(\d{1,2}):(\d{2})/)
-    if (colonClock) { hour = Number(colonClock[1]); minute = Number(colonClock[2]) }
-  }
-  if (hour !== null) {
-    if (!result.plannedDate) result.plannedDate = todayKey.value
-    const scheduled = new Date(result.plannedDate + 'T00:00:00')
-    scheduled.setHours(hour, minute, 0, 0)
-    result.dueAt = localDateTime(scheduled)
-    if (wantsReminder) {
-      scheduled.setMinutes(scheduled.getMinutes() - 10)
-      result.reminderAt = localDateTime(scheduled)
-    }
-  }
-  result.reminderRequested = wantsReminder
-  if (result.recurrenceRule && !result.plannedDate) result.plannedDate = todayKey.value
-  result.title = title.replace(/[，,。\s]+$/g, '').trim()
-  return result
-}
-
 async function addQuickTask() {
-  const parsed = parseQuickCapture(quickCapture.value)
+  const parsed = parseQuickCapture(quickCapture.value, now.value)
   if (!parsed.title) { showToast('先写下要做的事情'); return }
   const reminderRequested = parsed.reminderRequested
   const taskDraft = { ...parsed }
   delete taskDraft.reminderRequested
+  savingQuickTask.value = true
+  pageError.value = ''
   try {
-    const task = await apiRequest('/api/tasks', {
-      method: 'POST',
-      body: JSON.stringify({ ...taskDraft, description: '', startAt: null, focusRank: null }),
-    })
+    const task = await taskApi.createTask({ ...taskDraft, description: '', focusRank: null })
     tasks.value = [task, ...tasks.value]
     quickCapture.value = ''
-    showToast(reminderRequested && !task.reminderAt
-      ? '已收集；要触发提醒，请补充具体时间，例如“明天下午3点”'
-      : '已快速收集任务')
+    if (task.startAt && task.reminderAt) {
+      showToast('已安排 ' + formatDateTime(task.startAt) + ' 开始；到时会提醒你')
+    } else if (task.startAt) {
+      showToast('已安排 ' + formatDateTime(task.startAt) + ' 开始')
+    } else {
+      showToast(reminderRequested
+        ? '任务已收集；请补充具体时间才能安排提醒'
+        : '已快速收集任务')
+    }
     if (!pushEnabled.value) pollReminders()
   } catch (error) {
     pageError.value = error.message
+  } finally {
+    savingQuickTask.value = false
+  }
+}
+
+async function repairLegacyQuickTasks() {
+  const candidates = [...legacyScheduleCandidates.value]
+  if (!candidates.length || repairingLegacyTasks.value) return
+  repairingLegacyTasks.value = true
+  pageError.value = ''
+  try {
+    const results = await Promise.allSettled(candidates.map((candidate) => {
+      const task = candidate.source
+      return taskApi.updateTask(task.id, {
+        title: candidate.title,
+        description: task.description || '',
+        priority: task.priority || 'MEDIUM',
+        startAt: candidate.startAt,
+        dueAt: task.dueAt || null,
+        reminderAt: candidate.reminderAt,
+        plannedDate: candidate.plannedDate,
+        estimatedMinutes: task.estimatedMinutes || 30,
+        focusRank: task.focusRank == null ? null : task.focusRank,
+        recurrenceRule: candidate.recurrenceRule || null,
+      })
+    }))
+    const succeeded = []
+    let failed = 0
+    results.forEach((result) => {
+      if (result.status === 'fulfilled') succeeded.push(result.value)
+      else failed += 1
+    })
+    if (succeeded.length) {
+      const updatedById = new Map(succeeded.map((task) => [task.id, task]))
+      tasks.value = tasks.value.map((task) => updatedById.get(task.id) || task)
+      showToast('已为 ' + succeeded.length + ' 项任务补上开始时间和提醒')
+      if (!pushEnabled.value) await pollReminders()
+    }
+    if (failed) pageError.value = failed + ' 项任务修复失败，请检查网络后重试。'
+  } catch (error) {
+    pageError.value = error.message || '旧任务修复失败，请稍后重试。'
+  } finally {
+    repairingLegacyTasks.value = false
   }
 }
 
@@ -515,8 +444,9 @@ async function saveTask() {
     return
   }
   const reminderAt = reminderValue()
-  if (reminderAt && (!taskForm.dueAt || new Date(reminderAt) > new Date(taskForm.dueAt))) {
-    formError.value = '提醒时间需要早于或等于截止时间。'
+  const reminderBoundary = taskForm.dueAt || taskForm.startAt
+  if (reminderAt && (!reminderBoundary || new Date(reminderAt) > new Date(reminderBoundary))) {
+    formError.value = '提醒时间需要早于或等于任务时间。'
     return
   }
 
@@ -535,14 +465,11 @@ async function saveTask() {
   }
   try {
     if (editingTaskId.value) {
-      const updated = await apiRequest('/api/tasks/' + editingTaskId.value, {
-        method: 'PUT',
-        body: JSON.stringify(body),
-      })
+      const updated = await taskApi.updateTask(editingTaskId.value, body)
       tasks.value = tasks.value.map((task) => task.id === updated.id ? updated : task)
       showToast('任务已更新')
     } else {
-      const created = await apiRequest('/api/tasks', { method: 'POST', body: JSON.stringify(body) })
+      const created = await taskApi.createTask(body)
       tasks.value = [created, ...tasks.value]
       showToast('任务已添加')
     }
@@ -559,10 +486,7 @@ async function toggleTask(task) {
   pageError.value = ''
   const completed = !task.completed
   try {
-    const updated = await apiRequest('/api/tasks/' + task.id + '/completion', {
-      method: 'PATCH',
-      body: JSON.stringify({ completed }),
-    })
+    const updated = await taskApi.updateCompletion(task.id, completed)
     tasks.value = tasks.value.map((item) => item.id === task.id ? updated : item)
     showToast(completed ? '已完成，做得很好' : '已移回待办')
     if (completed && task.recurrenceRule) await loadTasks()
@@ -574,7 +498,7 @@ async function toggleTask(task) {
 async function skipTask(task) {
   if (!task.recurrenceRule) return
   try {
-    await apiRequest('/api/tasks/' + task.id + '/skip', { method: 'POST' })
+    await taskApi.skipTask(task.id)
     await loadTasks()
     showToast('已跳过本次，下一次已安排')
   } catch (error) {
@@ -609,16 +533,13 @@ async function rescheduleTask(task, targetDate) {
   const currentDate = task.plannedDate || (task.dueAt && dateKey(task.dueAt)) || (task.startAt && dateKey(task.startAt))
   const dayDelta = currentDate ? Math.round((new Date(targetDate + 'T00:00:00') - new Date(currentDate + 'T00:00:00')) / 86400000) : 0
   try {
-    const updated = await apiRequest('/api/tasks/' + task.id, {
-      method: 'PUT',
-      body: JSON.stringify(taskUpdateBody(task, {
+    const updated = await taskApi.updateTask(task.id, taskUpdateBody(task, {
         plannedDate: targetDate,
         startAt: shiftDateTime(task.startAt, dayDelta),
         dueAt: shiftDateTime(task.dueAt, dayDelta),
         reminderAt: shiftDateTime(task.reminderAt, dayDelta),
         focusRank: null,
-      })),
-    })
+      }))
     tasks.value = tasks.value.map((item) => item.id === task.id ? updated : item)
     showToast('已调整到 ' + dateLabel(targetDate))
   } catch (error) {
@@ -640,7 +561,7 @@ async function deleteTask(task) {
   if (!window.confirm('确定删除「' + task.title + '」吗？')) return
   pageError.value = ''
   try {
-    await apiRequest('/api/tasks/' + task.id, { method: 'DELETE' })
+    await taskApi.deleteTask(task.id)
     tasks.value = tasks.value.filter((item) => item.id !== task.id)
     showToast('任务已删除')
   } catch (error) {
@@ -648,101 +569,8 @@ async function deleteTask(task) {
   }
 }
 
-async function enableNotifications() {
-  if (typeof Notification === 'undefined') {
-    showToast('当前浏览器不支持桌面提醒')
-    return
-  }
-  const permission = Notification.permission === 'granted'
-    ? 'granted'
-    : await Notification.requestPermission()
-  reminderPermission.value = permission
-  if (permission !== 'granted') {
-    showToast('未获得通知权限，应用内提醒仍可使用')
-    return
-  }
-  try {
-    serviceWorkerRegistration.value = serviceWorkerRegistration.value || await navigator.serviceWorker.register('/sw.js')
-    const vapid = await apiRequest('/api/push/vapid-public-key')
-    if (!vapid.enabled || !vapid.publicKey) {
-      pushEnabled.value = false
-      startReminderPolling()
-      showToast('通知权限已开启；后台推送尚未配置，应用打开时可收到提醒')
-      return
-    }
-    let subscription = await serviceWorkerRegistration.value.pushManager.getSubscription()
-    if (!subscription) {
-      subscription = await serviceWorkerRegistration.value.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapid.publicKey),
-      })
-    }
-    await apiRequest('/api/push/subscriptions', {
-      method: 'POST', body: JSON.stringify(subscription.toJSON()),
-    })
-    pushEnabled.value = true
-    clearInterval(reminderTimer)
-    showToast('后台提醒已开启，关闭页面后仍可接收')
-  } catch (error) {
-    pushEnabled.value = false
-    startReminderPolling()
-    showToast(error.message || '后台推送设置失败，应用打开时仍可提醒')
-  }
-}
-
-async function disableNotifications() {
-  try {
-    const subscription = await serviceWorkerRegistration.value?.pushManager.getSubscription()
-    if (subscription) {
-      await apiRequest('/api/push/subscriptions', {
-        method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }),
-      })
-      await subscription.unsubscribe()
-    }
-    pushEnabled.value = false
-    startReminderPolling()
-    showToast('后台提醒已关闭，应用打开时仍会检查提醒')
-  } catch (error) {
-    pageError.value = error.message
-  }
-}
-
-function urlBase64ToUint8Array(value) {
-  const padding = '='.repeat((4 - value.length % 4) % 4)
-  const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/')
-  const raw = window.atob(base64)
-  return Uint8Array.from(raw, (character) => character.charCodeAt(0))
-}
-
-async function pollReminders() {
-  if (!accessToken.value || pushEnabled.value) return
-  try {
-    const due = await apiRequest('/api/tasks/reminders/due')
-    for (const task of due) {
-      showToast('任务提醒：' + task.title)
-      if (reminderPermission.value === 'granted') {
-        new Notification('任务提醒', {
-          body: task.title + (task.dueAt ? ' · 截止 ' + formatDateTime(task.dueAt) : ''),
-          tag: 'task-reminder-' + task.id,
-        })
-      }
-      await apiRequest('/api/tasks/' + task.id + '/reminder-delivered', { method: 'POST' })
-    }
-  } catch (error) {
-    if (error.message !== '登录已过期，请重新登录') pageError.value = error.message
-  }
-}
-
-function startReminderPolling() {
-  clearInterval(reminderTimer)
-  if (pushEnabled.value) return
-  reminderPermission.value = typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
-  pollReminders()
-  reminderTimer = setInterval(pollReminders, 30000)
-}
-
 function logout() {
-  clearInterval(reminderTimer)
+  stopReminderPolling()
   if (pushEnabled.value && accessToken.value && serviceWorkerRegistration.value) {
     const token = accessToken.value
     serviceWorkerRegistration.value.pushManager.getSubscription().then((subscription) => {
@@ -770,14 +598,16 @@ function initials(value) {
 }
 
 function isOverdue(task) {
-  return !task.completed && !task.skipped && task.dueAt && new Date(task.dueAt) < now.value
+  return isTaskOverdue(task, now.value)
 }
 
 function taskCount(name) {
   if (name === 'inbox') return openTasks.value.length
   if (name === 'today') return dueTodayTasks.value.length
   if (name === 'upcoming') return tasks.value.filter((task) => !task.completed
-    && ((task.dueAt && new Date(task.dueAt) > endOfToday(now.value)) || (task.plannedDate && task.plannedDate > todayKey.value))).length
+    && ((task.dueAt && new Date(task.dueAt) > endOfToday(now.value))
+      || (task.startAt && new Date(task.startAt) > endOfToday(now.value))
+      || (task.plannedDate && task.plannedDate > todayKey.value))).length
   if (name === 'overdue') return overdueTasks.value.length
   return completedTasks.value.length
 }
@@ -801,11 +631,6 @@ function handleShortcut(event) {
 onMounted(async () => {
   now.value = new Date()
   window.addEventListener('keydown', handleShortcut)
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').then((registration) => {
-      serviceWorkerRegistration.value = registration
-    }).catch(() => {})
-  }
   if (accessToken.value) {
     await loadTasks()
     await loadAuxiliaryData()
@@ -817,7 +642,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleShortcut)
-  clearInterval(reminderTimer)
+  stopReminderPolling()
   clearInterval(clockTimer)
   clearTimeout(toastTimer)
 })
@@ -887,7 +712,7 @@ onUnmounted(() => {
       <div class="sidebar-bottom">
         <button class="reminder-toggle" type="button" @click="pushEnabled ? disableNotifications() : enableNotifications()">
           <span class="bell-icon" aria-hidden="true">♧</span>
-          <span>{{ pushEnabled ? '关闭后台提醒' : reminderPermission === 'granted' ? '开启后台提醒' : '开启桌面提醒' }}</span>
+          <span>{{ pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : reminderPermission === 'granted' ? '仅应用打开时提醒' : '开启桌面提醒' }}</span>
           <span class="toggle-dot" :class="{ enabled: pushEnabled || reminderPermission === 'granted' }"></span>
         </button>
         <div class="account-row">
@@ -939,12 +764,8 @@ onUnmounted(() => {
           </article>
         </section>
 
-        <form class="quick-capture" @submit.prevent="addQuickTask">
-          <span class="quick-capture-mark">＋</span>
-          <input v-model="quickCapture" maxlength="500" aria-label="快速收集任务" placeholder="快速收集一件事，例如：明天下午3点交周报 30分钟 提醒我" />
-          <button class="primary-button" type="submit">收集</button>
-          <small>支持今天、明天、周五、下周一、15:30、30分钟、每周、提醒我</small>
-        </form>
+        <LegacyScheduleRepair :items="legacyScheduleCandidates" :loading="repairingLegacyTasks" @repair="repairLegacyQuickTasks" />
+        <QuickCapture v-model="quickCapture" :disabled="savingQuickTask" @submit="addQuickTask" />
 
         <section v-if="filter === 'review'" class="review-section">
           <div class="review-heading">
@@ -989,34 +810,7 @@ onUnmounted(() => {
 
           <p v-if="pageError" class="error-message page-error" role="alert">{{ pageError }}</p>
           <div v-if="visibleTasks.length" class="task-list">
-            <article v-for="task in visibleTasks" :key="task.id" class="task-card" :class="{ completed: task.completed, skipped: task.skipped, overdue: isOverdue(task) }">
-              <button class="task-check" :class="{ checked: task.completed }" type="button" :aria-label="task.completed ? '标记为未完成' : '标记为已完成'" @click="toggleTask(task)">
-                <span v-if="task.completed">✓</span>
-              </button>
-              <div class="task-main">
-                <div class="task-title-row">
-                  <h3>{{ task.title }}</h3>
-                  <span v-if="task.focusRank" class="focus-badge">重点 {{ task.focusRank }}</span>
-                  <span class="priority-badge" :class="'priority-' + (task.priority || 'MEDIUM').toLowerCase()">
-                    <i></i>{{ task.priority === 'HIGH' ? '高优先级' : task.priority === 'LOW' ? '低优先级' : '普通' }}
-                  </span>
-                </div>
-                <p v-if="task.description" class="task-description">{{ task.description }}</p>
-                <div class="task-meta">
-                  <span class="task-due" :class="{ 'due-alert': isOverdue(task), 'due-done': task.completed }"><span class="meta-symbol">◷</span>{{ dueLabel(task) }}</span>
-                  <span v-if="task.plannedDate" class="plan-meta">计划 {{ dateLabel(task.plannedDate) }}</span>
-                  <span class="estimate-meta">约 {{ formatDuration(task.estimatedMinutes) }}</span>
-                  <span v-if="task.recurrenceRule" class="repeat-meta">↻ {{ recurrenceLabel(task.recurrenceRule) }}</span>
-                  <span v-if="task.startAt && task.dueAt" class="range-meta">{{ formatDateTime(task.startAt) }} — {{ formatDateTime(task.dueAt) }}</span>
-                  <span v-if="task.reminderAt && !task.completed" class="reminder-meta" title="已设置提醒">♧ {{ formatDateTime(task.reminderAt) }}</span>
-                </div>
-              </div>
-              <div class="task-actions">
-                <button v-if="task.recurrenceRule && !task.completed" class="icon-button skip-action" type="button" aria-label="跳过本次" title="跳过本次并安排下一次" @click="skipTask(task)">↷</button>
-                <button class="icon-button" type="button" aria-label="编辑任务" title="编辑" @click="openTaskDialog(task)">✎</button>
-                <button class="icon-button delete-action" type="button" aria-label="删除任务" title="删除" @click="deleteTask(task)">×</button>
-              </div>
-            </article>
+            <TaskCard v-for="task in visibleTasks" :key="task.id" :task="task" :now="now" @toggle="toggleTask" @skip="skipTask" @edit="openTaskDialog" @delete="deleteTask" />
           </div>
           <div v-else class="empty-state">
             <div class="empty-orbit"><span>✓</span></div>
@@ -1032,83 +826,8 @@ onUnmounted(() => {
       <div v-if="toast" class="toast-message" role="status"><span class="toast-check">✓</span>{{ toast }}</div>
     </Transition>
 
-    <div v-if="taskDialogOpen" class="modal-backdrop" @click.self="closeTaskDialog" @keydown.esc="closeTaskDialog">
-      <section class="task-dialog" role="dialog" aria-modal="true" aria-labelledby="task-dialog-title">
-        <header class="dialog-header">
-          <div><span class="dialog-kicker">{{ editingTaskId ? 'TASK DETAILS' : 'NEW TASK' }}</span><h2 id="task-dialog-title">{{ editingTaskId ? '编辑任务' : '新建任务' }}</h2></div>
-          <button class="dialog-close" type="button" aria-label="关闭" @click="closeTaskDialog">×</button>
-        </header>
-        <form class="task-form" @submit.prevent="saveTask">
-          <div v-if="templates.length" class="form-field">
-            <label for="task-template">从模板开始 <span class="optional-label">选填</span></label>
-            <div class="template-picker">
-              <select id="task-template" v-model="taskForm.templateId" @change="applyTemplate">
-                <option value="">不使用模板</option>
-                <option v-for="template in templates" :key="template.id" :value="String(template.id)">{{ template.name }}</option>
-              </select>
-              <button v-if="taskForm.templateId" class="text-button" type="button" @click="deleteTemplate">删除模板</button>
-            </div>
-          </div>
-          <label for="task-title">任务名称</label>
-          <input id="task-title" v-model="taskForm.title" maxlength="255" placeholder="例如：完成周报初稿" autofocus required />
-          <label for="task-description">备注 <span class="optional-label">选填</span></label>
-          <textarea id="task-description" v-model="taskForm.description" maxlength="1000" rows="3" placeholder="补充一点细节，帮助自己快速进入状态"></textarea>
-
-          <div class="form-grid">
-            <div class="form-field"><label for="task-start">开始时间 <span class="optional-label">选填</span></label><input id="task-start" v-model="taskForm.startAt" type="datetime-local" /></div>
-            <div class="form-field"><label for="task-due">截止时间 <span class="optional-label">选填</span></label><input id="task-due" v-model="taskForm.dueAt" type="datetime-local" /></div>
-          </div>
-
-          <div class="form-grid">
-            <div class="form-field"><label for="task-plan-date">计划日期 <span class="optional-label">加入我的今天或以后计划</span></label><input id="task-plan-date" v-model="taskForm.plannedDate" type="date" /></div>
-            <div class="form-field"><label for="task-estimate">预计时长</label><div class="input-suffix"><input id="task-estimate" v-model.number="taskForm.estimatedMinutes" type="number" min="5" max="1440" step="5" /><span>分钟</span></div></div>
-          </div>
-
-          <div class="form-field">
-            <label for="task-reminder">提醒</label>
-            <select id="task-reminder" :value="taskForm.reminderMode" @change="chooseReminder($event.target.value)">
-              <option value="none">不提醒</option><option value="0">截止时提醒</option><option value="10">提前 10 分钟</option>
-              <option value="60">提前 1 小时</option><option value="1440">提前 1 天</option><option value="custom">自定义时间</option>
-            </select>
-            <input v-if="taskForm.reminderMode === 'custom'" v-model="taskForm.customReminderAt" class="custom-reminder-input" type="datetime-local" aria-label="自定义提醒时间" />
-            <small v-if="!taskForm.dueAt" class="field-hint">先设置截止时间，再选择提醒。</small>
-          </div>
-
-          <div class="form-grid">
-            <div class="form-field">
-              <label for="task-focus">当日重点</label>
-              <select id="task-focus" :value="taskForm.focusRank" @change="changeFocusRank($event.target.value)">
-                <option value="">普通安排</option><option value="1">重点 1</option><option value="2">重点 2</option><option value="3">重点 3</option>
-              </select>
-              <small class="field-hint">同一计划日期最多保留三个不同顺序；已有顺序会被替换，没有日期时自动安排到今天。</small>
-            </div>
-            <div class="form-field">
-              <label for="task-repeat">重复</label>
-              <select id="task-repeat" v-model="taskForm.recurrenceRule">
-                <option value="">不重复</option><option value="DAILY">每天</option><option value="WEEKDAYS">每个工作日</option>
-                <option value="WEEKLY">每周</option><option value="BIWEEKLY">每两周</option><option value="MONTHLY">每月</option><option value="YEARLY">每年</option>
-              </select>
-              <small class="field-hint">完成本次后会自动生成下一次；也可跳过本次。</small>
-            </div>
-          </div>
-
-          <fieldset class="priority-field">
-            <legend>优先级</legend>
-            <div class="priority-select">
-              <button type="button" :class="{ chosen: taskForm.priority === 'LOW' }" @click="taskForm.priority = 'LOW'"><i class="priority-dot low-dot"></i>低</button>
-              <button type="button" :class="{ chosen: taskForm.priority === 'MEDIUM' }" @click="taskForm.priority = 'MEDIUM'"><i class="priority-dot medium-dot"></i>普通</button>
-              <button type="button" :class="{ chosen: taskForm.priority === 'HIGH' }" @click="taskForm.priority = 'HIGH'"><i class="priority-dot high-dot"></i>高</button>
-            </div>
-          </fieldset>
-
-          <p v-if="formError" class="error-message" role="alert">{{ formError }}</p>
-          <footer class="dialog-actions">
-            <button class="secondary-button template-save" type="button" :disabled="!taskForm.title.trim()" @click="saveCurrentAsTemplate">保存为模板</button>
-            <button class="secondary-button" type="button" @click="closeTaskDialog">取消</button>
-            <button class="primary-button" type="submit" :disabled="savingTask">{{ savingTask ? '保存中…' : editingTaskId ? '保存修改' : '创建任务' }}</button>
-          </footer>
-        </form>
-      </section>
-    </div>
+    <TaskEditorDialog :open="taskDialogOpen" :form="taskForm" :templates="templates" :editing-task-id="editingTaskId" :saving="savingTask" :error="formError"
+      @close="closeTaskDialog" @submit="saveTask" @apply-template="applyTemplate" @delete-template="deleteTemplate"
+      @save-template="saveCurrentAsTemplate" @change-focus-rank="changeFocusRank" @change-reminder="chooseReminder" />
   </main>
 </template>

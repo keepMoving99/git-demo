@@ -1,0 +1,55 @@
+<script setup>
+import { computed } from 'vue'
+import {
+  dateLabel,
+  formatDateTime,
+  formatDuration,
+  formatTaskDue,
+  isTaskOverdue,
+  recurrenceLabel,
+  taskHasStarted,
+} from '../utils/taskDisplay.js'
+
+const props = defineProps({
+  task: { type: Object, required: true },
+  now: { type: Date, required: true },
+})
+
+const emit = defineEmits(['toggle', 'skip', 'edit', 'delete'])
+
+const overdue = computed(() => isTaskOverdue(props.task, props.now))
+const started = computed(() => taskHasStarted(props.task, props.now))
+const dueLabel = computed(() => formatTaskDue(props.task, props.now))
+</script>
+
+<template>
+  <article class="task-card" :class="{ completed: task.completed, skipped: task.skipped, overdue }">
+    <button class="task-check" :class="{ checked: task.completed }" type="button" :aria-label="task.completed ? '标记为未完成' : '标记为已完成'" @click="emit('toggle', task)">
+      <span v-if="task.completed">✓</span>
+    </button>
+    <div class="task-main">
+      <div class="task-title-row">
+        <h3>{{ task.title }}</h3>
+        <span v-if="task.startAt && !task.completed" class="started-badge" :class="{ active: started }">{{ started ? '进行中' : '待开始' }}</span>
+        <span v-if="task.focusRank" class="focus-badge">重点 {{ task.focusRank }}</span>
+        <span class="priority-badge" :class="'priority-' + (task.priority || 'MEDIUM').toLowerCase()">
+          <i></i>{{ task.priority === 'HIGH' ? '高优先级' : task.priority === 'LOW' ? '低优先级' : '普通' }}
+        </span>
+      </div>
+      <p v-if="task.description" class="task-description">{{ task.description }}</p>
+      <div class="task-meta">
+        <span class="task-due" :class="{ 'due-alert': overdue, 'due-done': task.completed }"><span class="meta-symbol">◷</span>{{ dueLabel }}</span>
+        <span v-if="task.plannedDate" class="plan-meta">计划 {{ dateLabel(task.plannedDate) }}</span>
+        <span class="estimate-meta">约 {{ formatDuration(task.estimatedMinutes) }}</span>
+        <span v-if="task.recurrenceRule" class="repeat-meta">↻ {{ recurrenceLabel(task.recurrenceRule) }}</span>
+        <span v-if="task.startAt && task.dueAt" class="range-meta">{{ formatDateTime(task.startAt) }} — {{ formatDateTime(task.dueAt) }}</span>
+        <span v-if="task.reminderAt && !task.completed" class="reminder-meta" title="已设置提醒">♧ {{ formatDateTime(task.reminderAt) }}</span>
+      </div>
+    </div>
+    <div class="task-actions">
+      <button v-if="task.recurrenceRule && !task.completed" class="icon-button skip-action" type="button" aria-label="跳过本次" title="跳过本次并安排下一次" @click="emit('skip', task)">↷</button>
+      <button class="icon-button" type="button" aria-label="编辑任务" title="编辑" @click="emit('edit', task)">✎</button>
+      <button class="icon-button delete-action" type="button" aria-label="删除任务" title="删除" @click="emit('delete', task)">×</button>
+    </div>
+  </article>
+</template>
