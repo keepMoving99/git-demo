@@ -25,7 +25,9 @@ const dueLabel = computed(() => formatTaskDue(props.task, props.now))
 <template>
   <article class="task-card" :class="{ completed: task.completed, skipped: task.skipped, overdue }">
     <button class="task-check" :class="{ checked: task.completed }" type="button" :aria-label="task.completed ? '标记为未完成' : '标记为已完成'" @click="emit('toggle', task)">
-      <span v-if="task.completed">✓</span>
+      <Transition name="task-checkmark">
+        <span v-if="task.completed" aria-hidden="true">✓</span>
+      </Transition>
     </button>
     <div class="task-main">
       <div class="task-title-row">
@@ -53,3 +55,16 @@ const dueLabel = computed(() => formatTaskDue(props.task, props.now))
     </div>
   </article>
 </template>
+
+<style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .task-checkmark-enter-active {
+    transition: transform .24s cubic-bezier(.2, .85, .32, 1.45), opacity .16s ease;
+  }
+
+  .task-checkmark-enter-from {
+    transform: scale(.55);
+    opacity: 0;
+  }
+}
+</style>

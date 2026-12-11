@@ -5,7 +5,9 @@ import { createTaskApi } from './api/tasks.js'
 import QuickCapture from './components/QuickCapture.vue'
 import LegacyScheduleRepair from './components/LegacyScheduleRepair.vue'
 import TaskCard from './components/TaskCard.vue'
+import TaskActionConfirmationDialog from './components/TaskActionConfirmationDialog.vue'
 import TaskEditorDialog from './components/TaskEditorDialog.vue'
+import WorkspaceHero from './components/WorkspaceHero.vue'
 import { useReminderNotifications } from './composables/useReminderNotifications.js'
 import { parseQuickCapture } from './utils/quickCaptureParser.js'
 import {
@@ -42,6 +44,8 @@ const savingTask = ref(false)
 const savingQuickTask = ref(false)
 const repairingLegacyTasks = ref(false)
 const taskDialogOpen = ref(false)
+const taskAwaitingCompletion = ref(null)
+const taskAwaitingDeletion = ref(null)
 const editingTaskId = ref(null)
 const searchInput = ref(null)
 const apiRequest = createApiRequest({
@@ -483,12 +487,26 @@ async function saveTask() {
 }
 
 async function toggleTask(task) {
+  if (!task.completed) {
+    taskAwaitingCompletion.value = task
+    return
+  }
+  await updateTaskCompletion(task, false)
+}
+
+async function confirmTaskCompletion() {
+  const task = taskAwaitingCompletion.value
+  taskAwaitingCompletion.value = null
+  if (task) await updateTaskCompletion(task, true)
+}
+
+async function updateTaskCompletion(task, completed) {
   pageError.value = ''
-  const completed = !task.completed
   try {
     const updated = await taskApi.updateCompletion(task.id, completed)
     tasks.value = tasks.value.map((item) => item.id === task.id ? updated : item)
-    showToast(completed ? '已完成，做得很好' : '已移回待办')
+    const taskTitle = task.title.length > 32 ? task.title.slice(0, 32) + '…' : task.title
+    showToast(completed ? '「' + taskTitle + '」已完成' : '「' + taskTitle + '」已移回待办')
     if (completed && task.recurrenceRule) await loadTasks()
   } catch (error) {
     pageError.value = error.message
@@ -557,8 +575,17 @@ function moveCarryoverToNextWeek(task) {
   rescheduleTask(task, dateKey(nextMonday))
 }
 
+function requestTaskDeletion(task) {
+  taskAwaitingDeletion.value = task
+}
+
+async function confirmTaskDeletion() {
+  const task = taskAwaitingDeletion.value
+  taskAwaitingDeletion.value = null
+  if (task) await deleteTask(task)
+}
+
 async function deleteTask(task) {
-  if (!window.confirm('确定删除「' + task.title + '」吗？')) return
   pageError.value = ''
   try {
     await taskApi.deleteTask(task.id)
@@ -613,10 +640,17 @@ function taskCount(name) {
 }
 
 function handleShortcut(event) {
-  if (event.key === 'Escape' && taskDialogOpen.value) {
-    closeTaskDialog()
+  if (event.key === 'Escape') {
+    if (taskAwaitingCompletion.value) {
+      taskAwaitingCompletion.value = null
+    } else if (taskAwaitingDeletion.value) {
+      taskAwaitingDeletion.value = null
+    } else if (taskDialogOpen.value) {
+      closeTaskDialog()
+    }
     return
   }
+  if (taskAwaitingCompletion.value || taskAwaitingDeletion.value) return
   const target = event.target
   if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return
   if (event.key.toLocaleLowerCase() === 'n' && !taskDialogOpen.value) {
@@ -656,7 +690,6 @@ onUnmounted(() => {
     </div>
     <section class="auth-card">
       <div class="auth-heading">
-        <span class="auth-kicker">PERSONAL WORKSPACE</span>
         <h1>{{ isRegisterMode ? '创建你的空间' : '欢迎回来' }}</h1>
         <p>{{ isRegisterMode ? '用一个账号，收好每天要做的事。' : '登录后继续安排你的任务。' }}</p>
       </div>
@@ -673,7 +706,6 @@ onUnmounted(() => {
         <button class="primary-button full-width" type="submit" :disabled="loading">{{ loading ? '请稍候…' : isRegisterMode ? '创建账号' : '登录' }}</button>
       </form>
     </section>
-    <p class="auth-caption">你的任务，只属于你。</p>
   </main>
 
   <main v-else class="workspace">
@@ -724,19 +756,8 @@ onUnmounted(() => {
     </aside>
 
     <section class="main-area">
-      <header class="topbar">
-        <div class="breadcrumb"><span>个人空间</span><span class="breadcrumb-divider">/</span><strong>{{ currentTitle }}</strong></div>
-        <div class="topbar-date">{{ formatLongDate(now) }}</div>
-      </header>
-
       <div class="page-content">
-        <div class="welcome-row">
-          <div>
-            <p class="date-overline">{{ filter === 'today' ? '把注意力留给当下' : 'PERSONAL TASKS' }}</p>
-            <h1>{{ currentTitle }}</h1>
-          </div>
-          <button class="primary-button desktop-add" type="button" @click="openTaskDialog()"><span>＋</span> 添加任务</button>
-        </div>
+        <WorkspaceHero :title="currentTitle" :date="formatLongDate(now)" @add="openTaskDialog()" />
 
         <section class="overview-grid" aria-label="任务概览">
           <article class="overview-card overview-primary">
@@ -794,30 +815,24 @@ onUnmounted(() => {
 
         <section v-else class="task-section">
           <div class="list-toolbar">
-            <div>
-              <h2>{{ currentTitle }} <span class="list-count">{{ visibleTasks.length }}</span></h2>
-            <p>{{ filter === 'today' ? '先看今日重点，再按可用时间推进' : filter === 'overdue' ? '尽快处理这些任务' : '按计划日期和截止时间整理你的安排' }}</p>
-            </div>
-            <div class="toolbar-actions">
-              <label class="search-box">
-                <span class="search-icon">⌕</span>
-                <input ref="searchInput" v-model="searchQuery" type="search" placeholder="搜索任务" aria-label="搜索任务" />
-                <kbd>/</kbd>
-              </label>
-              <button class="mobile-add" type="button" aria-label="新建任务" @click="openTaskDialog()">＋</button>
-            </div>
+            <h2>任务列表 <span class="list-count">{{ visibleTasks.length }}</span></h2>
+            <label class="search-box">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input ref="searchInput" v-model="searchQuery" type="search" placeholder="搜索任务" aria-label="搜索任务" />
+              <kbd aria-hidden="true">/</kbd>
+            </label>
           </div>
 
           <p v-if="pageError" class="error-message page-error" role="alert">{{ pageError }}</p>
-          <div v-if="visibleTasks.length" class="task-list">
-            <TaskCard v-for="task in visibleTasks" :key="task.id" :task="task" :now="now" @toggle="toggleTask" @skip="skipTask" @edit="openTaskDialog" @delete="deleteTask" />
-          </div>
-          <div v-else class="empty-state">
-            <div class="empty-orbit"><span>✓</span></div>
-            <h3>{{ searchQuery ? '没有找到匹配的任务' : filter === 'today' ? '今天还没有安排' : filter === 'overdue' ? '没有逾期任务' : filter === 'completed' ? '完成的任务会出现在这里' : '一切都已安排妥当' }}</h3>
-            <p>{{ searchQuery ? '试试换个关键词。' : filter === 'today' || filter === 'inbox' ? '添加一项任务，开始规划你的时间。' : '有新的任务时，它会出现在这里。' }}</p>
-            <button v-if="!searchQuery && ['today', 'inbox'].includes(filter)" class="secondary-button" type="button" @click="openTaskDialog()">＋ 新建任务</button>
-          </div>
+          <TransitionGroup name="task-list" tag="div" class="task-list">
+            <TaskCard v-for="task in visibleTasks" :key="task.id" :task="task" :now="now" @toggle="toggleTask" @skip="skipTask" @edit="openTaskDialog" @delete="requestTaskDeletion" />
+            <div v-if="!visibleTasks.length" key="empty-state" class="empty-state">
+              <div class="empty-orbit"><span>✓</span></div>
+              <h3>{{ searchQuery ? '没有找到匹配的任务' : filter === 'today' ? '今天还没有安排' : filter === 'overdue' ? '没有逾期任务' : filter === 'completed' ? '完成的任务会出现在这里' : '一切都已安排妥当' }}</h3>
+              <p>{{ searchQuery ? '试试换个关键词。' : filter === 'today' || filter === 'inbox' ? '添加一项任务，开始规划你的时间。' : '有新的任务时，它会出现在这里。' }}</p>
+              <button v-if="!searchQuery && ['today', 'inbox'].includes(filter)" class="secondary-button" type="button" @click="openTaskDialog()">＋ 新建任务</button>
+            </div>
+          </TransitionGroup>
         </section>
       </div>
     </section>
@@ -825,6 +840,19 @@ onUnmounted(() => {
     <Transition name="toast">
       <div v-if="toast" class="toast-message" role="status"><span class="toast-check">✓</span>{{ toast }}</div>
     </Transition>
+
+    <TaskActionConfirmationDialog
+      :task="taskAwaitingCompletion"
+      action="complete"
+      @cancel="taskAwaitingCompletion = null"
+      @confirm="confirmTaskCompletion"
+    />
+    <TaskActionConfirmationDialog
+      :task="taskAwaitingDeletion"
+      action="delete"
+      @cancel="taskAwaitingDeletion = null"
+      @confirm="confirmTaskDeletion"
+    />
 
     <TaskEditorDialog :open="taskDialogOpen" :form="taskForm" :templates="templates" :editing-task-id="editingTaskId" :saving="savingTask" :error="formError"
       @close="closeTaskDialog" @submit="saveTask" @apply-template="applyTemplate" @delete-template="deleteTemplate"

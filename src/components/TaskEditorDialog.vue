@@ -69,7 +69,7 @@ function handleFocusChange(event) {
           <small v-if="!form.dueAt && !form.startAt" class="field-hint">先设置开始或截止时间，再选择提醒。</small>
         </div>
 
-        <div class="form-grid">
+        <div class="form-grid aligned-form-grid">
           <div class="form-field">
             <label for="task-focus">当日重点</label>
             <select id="task-focus" :value="form.focusRank" @change="handleFocusChange">
