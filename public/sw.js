@@ -1,5 +1,5 @@
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open('xuxu-shell-v4').then((cache) => cache.addAll([
+  event.waitUntil(caches.open('xuxu-shell-v5').then((cache) => cache.addAll([
     '/', '/manifest.webmanifest', '/favicon.svg',
   ])).catch(() => {}))
   self.skipWaiting()
@@ -7,7 +7,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys().then((keys) => Promise.all(
-    keys.filter((key) => key.startsWith('xuxu-shell-') && key !== 'xuxu-shell-v4').map((key) => caches.delete(key)),
+    keys.filter((key) => key.startsWith('xuxu-shell-') && key !== 'xuxu-shell-v5').map((key) => caches.delete(key)),
   )).then(() => self.clients.claim()))
 })
 
@@ -18,7 +18,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then((response) => {
-      if (response.ok) caches.open('xuxu-shell-v4').then((cache) => cache.put('/', response.clone()))
+      if (response.ok) caches.open('xuxu-shell-v5').then((cache) => cache.put('/', response.clone()))
       return response
     }).catch(async () => (await caches.match(request)) || (await caches.match('/'))))
     return
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (event) => {
   if (['script', 'style', 'image', 'font'].includes(request.destination)) {
     event.respondWith(caches.match(request).then((cached) => {
       const fresh = fetch(request).then((response) => {
-        if (response.ok) caches.open('xuxu-shell-v4').then((cache) => cache.put(request, response.clone()))
+        if (response.ok) caches.open('xuxu-shell-v5').then((cache) => cache.put(request, response.clone()))
         return response
       })
       return cached || fresh
