@@ -64,6 +64,7 @@ const savingTask = ref(false)
 const savingQuickTask = ref(false)
 const repairingLegacyTasks = ref(false)
 const taskDialogOpen = ref(false)
+const strongReminderSettingsOpen = ref(false)
 const reminderSelectionTouched = ref(false)
 const taskAwaitingCompletion = ref(null)
 const taskAwaitingDeletion = ref(null)
@@ -274,11 +275,17 @@ const {
   permissionHelpOpen,
   pushSetupHelpOpen,
   pushBackendHelpOpen,
+  strongReminderSettings,
+  activeStrongReminder,
+  screenShakeActive,
   restorePushState,
   enableNotifications,
   recheckNotificationPermission,
   disableNotifications,
   sendTestNotification,
+  saveStrongReminderSettings,
+  dismissStrongReminder,
+  previewStrongReminder,
   startReminderPolling,
   stopReminderPolling,
   pollReminders,
@@ -1326,7 +1333,7 @@ onUnmounted(() => {
     </section>
   </main>
 
-  <main v-else class="workspace">
+  <main v-else class="workspace" :class="{ 'strong-reminder-shake': screenShakeActive }">
     <aside class="sidebar">
       <div class="brand-lockup">
         <span class="brand-mark"><span></span><span></span><span></span></span>
@@ -1383,6 +1390,7 @@ onUnmounted(() => {
             <span class="reminder-state-badge" :class="{ active: pushEnabled, unavailable: pushConfigChecked && !backgroundPushAvailable && reminderPermission !== 'denied' }">{{ pushEnabled ? '后台已开' : reminderPermission === 'denied' ? '权限受阻' : pushConfigChecked && !backgroundPushAvailable ? '暂不可用' : backgroundPushAvailable ? '待开启' : reminderPermission === 'granted' ? '页面可用' : '未授权' }}</span>
           </div>
           <div class="reminder-actions">
+            <button class="reminder-settings-button" type="button" aria-label="强提醒设置" title="强提醒设置" @click="strongReminderSettingsOpen = true">⚙</button>
             <button
               class="reminder-toggle"
               :class="{ enabled: pushEnabled, 'reminder-setup-needed': pushConfigChecked && !backgroundPushAvailable && reminderPermission !== 'denied' }"
@@ -1540,6 +1548,34 @@ onUnmounted(() => {
     <Transition name="toast">
       <div v-if="toast" class="toast-message" role="status"><span class="toast-check">✓</span>{{ toast }}</div>
     </Transition>
+
+    <div v-if="activeStrongReminder && (strongReminderSettings.screenShake || strongReminderSettings.redFrame)" class="strong-reminder-overlay" :class="{ 'strong-reminder-red-frame': strongReminderSettings.redFrame }">
+      <section class="strong-reminder-alert" role="alert" aria-live="assertive">
+        <span class="strong-reminder-mark">!</span>
+        <div><strong>{{ activeStrongReminder.title }}</strong><p>{{ activeStrongReminder.body }}</p></div>
+        <button type="button" @click="dismissStrongReminder">知道了</button>
+      </section>
+    </div>
+
+    <div v-if="strongReminderSettingsOpen" class="modal-backdrop permission-help-backdrop" @click.self="strongReminderSettingsOpen = false">
+      <section class="task-dialog permission-help-dialog strong-reminder-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="strong-reminder-title">
+        <header class="dialog-header">
+          <div><span class="dialog-kicker">REMINDER STYLE</span><h2 id="strong-reminder-title">强提醒设置</h2></div>
+          <button class="dialog-close" type="button" aria-label="关闭" @click="strongReminderSettingsOpen = false">×</button>
+        </header>
+        <div class="permission-help-content strong-reminder-options">
+          <label class="strong-reminder-option"><input v-model="strongReminderSettings.screenShake" type="checkbox" @change="saveStrongReminderSettings" /><span><strong>屏幕轻微抖动</strong><small>任务到点且页面打开时短暂提示。</small></span></label>
+          <label class="strong-reminder-option"><input v-model="strongReminderSettings.redFrame" type="checkbox" @change="saveStrongReminderSettings" /><span><strong>整屏红色边框</strong><small>页面打开时持续显示，点击“知道了”后关闭。</small></span></label>
+          <label class="strong-reminder-option"><input v-model="strongReminderSettings.persistentNotification" type="checkbox" @change="saveStrongReminderSettings" /><span><strong>系统通知保持显示</strong><small>页面关闭时也适用；支持此选项的系统会等你手动关闭通知。</small></span></label>
+          <p class="permission-help-note">关闭项目页面后，网页动画无法运行；已开启的后台推送会通过系统通知提醒。浏览器需保持后台运行。</p>
+        </div>
+        <footer class="dialog-actions permission-help-actions">
+          <button class="secondary-button" type="button" @click="Object.assign(strongReminderSettings, { screenShake: false, redFrame: false, persistentNotification: false }); saveStrongReminderSettings()">恢复默认</button>
+          <button class="secondary-button" type="button" @click="previewStrongReminder() && (strongReminderSettingsOpen = false)">预览当前效果</button>
+          <button class="primary-button" type="button" @click="saveStrongReminderSettings(); strongReminderSettingsOpen = false">保存设置</button>
+        </footer>
+      </section>
+    </div>
 
     <div v-if="permissionHelpOpen" class="modal-backdrop permission-help-backdrop" @click.self="permissionHelpOpen = false">
       <section class="task-dialog permission-help-dialog" role="dialog" aria-modal="true" aria-labelledby="permission-help-title">

@@ -348,6 +348,37 @@ kbd { padding: 3px 6px; border: 1px solid #e6e9e5; border-radius: 5px; backgroun
 }
 
 .capacity-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; margin-top: 10px; color: #586b60; font-size: 12px; }
+
+.reminder-settings-button { display: grid; width: 36px; min-height: 36px; flex: 0 0 36px; place-items: center; border: 1px solid #dce7df; border-radius: 9px; background: #fff; color: #557361; font-size: 17px; }
+.reminder-settings-button:hover { border-color: #aac9b4; background: #f1f8f2; color: #2e6855; }
+.strong-reminder-settings-dialog { width: min(100%, 520px); }
+.strong-reminder-options { gap: 10px; }
+.strong-reminder-option { display: flex; align-items: flex-start; gap: 12px; padding: 13px 14px; border: 1px solid #e3ebe4; border-radius: 11px; background: #fbfdfb; cursor: pointer; }
+.strong-reminder-option:has(input:checked) { border-color: #b7d4bf; background: #f1f8f2; }
+.strong-reminder-option input { width: 18px; height: 18px; flex: 0 0 auto; margin: 2px 0 0; accent-color: #2e6855; }
+.strong-reminder-option span { display: grid; gap: 4px; }
+.strong-reminder-option strong { color: #34483c; font-size: 14px; }
+.strong-reminder-option small { color: #75827a; font-size: 13px; line-height: 1.5; }
+.strong-reminder-overlay { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 24px; pointer-events: none; }
+.strong-reminder-red-frame { box-shadow: inset 0 0 0 9px #e13d38, inset 0 0 45px 18px rgb(216 48 44 / 22%); }
+.strong-reminder-alert { display: flex; width: min(100%, 530px); align-items: center; gap: 14px; padding: 20px; border: 2px solid #d9443e; border-radius: 17px; background: #fff; box-shadow: 0 18px 60px rgb(109 27 24 / 32%); color: #462a29; pointer-events: auto; }
+.strong-reminder-mark { display: grid; width: 42px; height: 42px; flex: 0 0 42px; place-items: center; border-radius: 50%; background: #c93b35; color: #fff; font-size: 25px; font-weight: 800; }
+.strong-reminder-alert > div { min-width: 0; flex: 1; }
+.strong-reminder-alert strong { font-size: 17px; }
+.strong-reminder-alert p { margin: 5px 0 0; color: #775a58; font-size: 14px; overflow-wrap: anywhere; }
+.strong-reminder-alert button { min-height: 38px; padding: 0 13px; border: 0; border-radius: 9px; background: #bd342f; color: #fff; font-weight: 700; white-space: nowrap; }
+.strong-reminder-alert button:hover { background: #9f2925; }
+.workspace.strong-reminder-shake { animation: reminder-shake .72s ease-in-out 2; }
+@keyframes reminder-shake { 0%, 100% { transform: translateX(0); } 12%, 36%, 60%, 84% { transform: translateX(-8px); } 24%, 48%, 72%, 96% { transform: translateX(8px); } }
+
+@media (max-width: 720px) {
+  .reminder-settings-button { width: 34px; min-height: 34px; flex-basis: 34px; font-size: 16px; }
+  .strong-reminder-overlay { padding: 14px; }
+  .strong-reminder-red-frame { box-shadow: inset 0 0 0 6px #e13d38, inset 0 0 32px 10px rgb(216 48 44 / 22%); }
+  .strong-reminder-alert { flex-wrap: wrap; gap: 10px; padding: 15px; }
+  .strong-reminder-alert > div { flex-basis: calc(100% - 55px); }
+  .strong-reminder-alert button { margin-left: auto; }
+}
 .capacity-row label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .capacity-row input { width: 53px; padding: 3px 4px; border: 1px solid #e6ebe6; border-radius: 5px; color: #536158; font-size: 12px; }
 .capacity-row button { padding: 3px 7px; border: 0; border-radius: 5px; background: #edf5f0; color: #3c7054; font-size: 12px; }

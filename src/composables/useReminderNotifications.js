@@ -1,4 +1,12 @@
-import { ref } from "vue";
+import { nextTick, onUnmounted, reactive, ref } from "vue";
+import { saveStrongReminderSettingsForWorker } from "../utils/strongReminderStorage.js";
+
+const STRONG_REMINDER_STORAGE_KEY = "xuxu:strong-reminder-settings";
+const DEFAULT_STRONG_REMINDER_SETTINGS = Object.freeze({
+  screenShake: false,
+  redFrame: false,
+  persistentNotification: false,
+});
 
 export function useReminderNotifications({
   request,
@@ -13,6 +21,9 @@ export function useReminderNotifications({
   const permissionHelpOpen = ref(false);
   const pushSetupHelpOpen = ref(false);
   const pushBackendHelpOpen = ref(false);
+  const strongReminderSettings = reactive(readStrongReminderSettings());
+  const activeStrongReminder = ref(null);
+  const screenShakeActive = ref(false);
   const serviceWorkerRegistration = ref(null);
   const reminderPermission = ref(
     typeof Notification === "undefined"
@@ -20,7 +31,89 @@ export function useReminderNotifications({
       : Notification.permission,
   );
   let reminderTimer;
+  let shakeTimer;
   let polling = false;
+
+  function readStrongReminderSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STRONG_REMINDER_STORAGE_KEY) || "{}");
+      return { ...DEFAULT_STRONG_REMINDER_SETTINGS, ...saved };
+    } catch {
+      return { ...DEFAULT_STRONG_REMINDER_SETTINGS };
+    }
+  }
+
+  function saveStrongReminderSettings() {
+    const settings = { ...strongReminderSettings };
+    try {
+      localStorage.setItem(STRONG_REMINDER_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      showToast("浏览器未能保存提醒设置");
+      return;
+    }
+    saveStrongReminderSettingsForWorker(settings).catch(() => {
+      showToast("提醒设置已保存；浏览器后台存储暂不可用");
+    });
+  }
+
+  function dismissStrongReminder() {
+    activeStrongReminder.value = null;
+    screenShakeActive.value = false;
+    clearTimeout(shakeTimer);
+  }
+
+  function showStrongReminder(task) {
+    if (document.visibilityState !== "visible") return;
+    if (!strongReminderSettings.screenShake && !strongReminderSettings.redFrame) return;
+    activeStrongReminder.value = {
+      title: task.title || "任务提醒",
+      body: task.body || "现在是处理这项任务的时间。",
+    };
+    if (strongReminderSettings.screenShake) {
+      clearTimeout(shakeTimer);
+      screenShakeActive.value = false;
+      nextTick(() => { screenShakeActive.value = true; });
+      shakeTimer = setTimeout(() => { screenShakeActive.value = false; }, 1500);
+    }
+  }
+
+  function previewStrongReminder() {
+    if (!strongReminderSettings.screenShake && !strongReminderSettings.redFrame) {
+      showToast("请先开启屏幕抖动或红色边框，再预览效果");
+      return false;
+    }
+    showStrongReminder({
+      title: "强提醒效果预览",
+      body: "这是预览效果，不会创建或修改任务。",
+    });
+    return true;
+  }
+
+  function handleWorkerMessage(event) {
+    if (event.data?.type !== "task-reminder-push") return;
+    const payload = event.data.payload || {};
+    showStrongReminder({
+      title: payload.taskTitle || payload.title,
+      body: formatReminderText(payload.body || "现在是处理这项任务的时间。"),
+    });
+  }
+
+  function formatReminderText(value) {
+    return String(value).replace(/(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?/g,
+      (_match, _year, month, day, hour, minute) =>
+        Number(month) + "月" + Number(day) + "日 " + String(hour).padStart(2, "0") + ":" + minute);
+  }
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", handleWorkerMessage);
+  }
+  saveStrongReminderSettingsForWorker({ ...strongReminderSettings }).catch(() => {});
+  onUnmounted(() => {
+    clearTimeout(shakeTimer);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.removeEventListener("message", handleWorkerMessage);
+    }
+  });
 
   async function restorePushState() {
     if (
@@ -224,6 +317,14 @@ export function useReminderNotifications({
 
   async function presentReminder(task) {
     const message = "任务提醒：" + task.title;
+    showStrongReminder({
+      title: task.title,
+      body: task.dueAt
+        ? "截止 " + formatDateTime(task.dueAt)
+        : task.startAt
+          ? "开始 " + formatDateTime(task.startAt)
+          : "现在是处理这项任务的时间。",
+    });
     if (reminderPermission.value === "granted") {
       try {
         const body =
@@ -238,11 +339,13 @@ export function useReminderNotifications({
             body,
             tag: "task-reminder-" + task.id,
             icon: "/favicon.svg",
+            requireInteraction: strongReminderSettings.persistentNotification,
           });
         } else {
           new Notification("任务提醒", {
             body,
             tag: "task-reminder-" + task.id,
+            requireInteraction: strongReminderSettings.persistentNotification,
           });
         }
         return true;
@@ -352,6 +455,9 @@ export function useReminderNotifications({
     permissionHelpOpen,
     pushSetupHelpOpen,
     pushBackendHelpOpen,
+    strongReminderSettings,
+    activeStrongReminder,
+    screenShakeActive,
     serviceWorkerRegistration,
     reminderPermission,
     restorePushState,
@@ -359,6 +465,9 @@ export function useReminderNotifications({
     recheckNotificationPermission,
     disableNotifications,
     sendTestNotification,
+    saveStrongReminderSettings,
+    dismissStrongReminder,
+    previewStrongReminder,
     startReminderPolling,
     stopReminderPolling,
     pollReminders,

@@ -1,5 +1,5 @@
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open('xuxu-shell-v5').then((cache) => cache.addAll([
+  event.waitUntil(caches.open('xuxu-shell-v6').then((cache) => cache.addAll([
     '/', '/manifest.webmanifest', '/favicon.svg',
   ])).catch(() => {}))
   self.skipWaiting()
@@ -7,7 +7,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys().then((keys) => Promise.all(
-    keys.filter((key) => key.startsWith('xuxu-shell-') && key !== 'xuxu-shell-v5').map((key) => caches.delete(key)),
+    keys.filter((key) => key.startsWith('xuxu-shell-') && key !== 'xuxu-shell-v6').map((key) => caches.delete(key)),
   )).then(() => self.clients.claim()))
 })
 
@@ -18,7 +18,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then((response) => {
-      if (response.ok) caches.open('xuxu-shell-v5').then((cache) => cache.put('/', response.clone()))
+      if (response.ok) caches.open('xuxu-shell-v6').then((cache) => cache.put('/', response.clone()))
       return response
     }).catch(async () => (await caches.match(request)) || (await caches.match('/'))))
     return
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (event) => {
   if (['script', 'style', 'image', 'font'].includes(request.destination)) {
     event.respondWith(caches.match(request).then((cached) => {
       const fresh = fetch(request).then((response) => {
-        if (response.ok) caches.open('xuxu-shell-v5').then((cache) => cache.put(request, response.clone()))
+        if (response.ok) caches.open('xuxu-shell-v6').then((cache) => cache.put(request, response.clone()))
         return response
       })
       return cached || fresh
@@ -48,21 +48,59 @@ self.addEventListener('push', (event) => {
 
 async function showReminder(payload) {
   const isTest = payload.tag === 'task-reminder-test' && Boolean(payload.testId)
+  const preferences = await readReminderPreferences()
   const notification = self.registration.showNotification(payload.title || '循序任务提醒', {
     body: formatNotificationBody(payload.body || '有一项任务需要处理'),
     tag: payload.tag || 'task-reminder',
     renotify: isTest,
     icon: '/favicon.svg',
     badge: '/favicon.svg',
+    requireInteraction: Boolean(preferences.persistentNotification),
     data: { url: payload.url || '/' },
   })
-  if (!isTest) return notification
+  if (!isTest) {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    for (const client of windows) {
+      client.postMessage({ type: 'task-reminder-push', payload })
+    }
+    return notification
+  }
 
   const shown = await notification.then(() => true, () => false)
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
   for (const client of windows) {
     client.postMessage({ type: 'push-test-result', testId: payload.testId, shown })
   }
+}
+
+function readReminderPreferences() {
+  return new Promise((resolve) => {
+    if (!self.indexedDB) {
+      resolve({})
+      return
+    }
+    const request = indexedDB.open('xuxu-reminder-preferences', 1)
+    request.onerror = () => resolve({})
+    request.onsuccess = () => {
+      const database = request.result
+      if (!database.objectStoreNames.contains('preferences')) {
+        database.close()
+        resolve({})
+        return
+      }
+      const transaction = database.transaction('preferences', 'readonly')
+      const settingRequest = transaction.objectStore('preferences').get('strong-reminder')
+      settingRequest.onsuccess = () => {
+        const settings = settingRequest.result || {}
+        database.close()
+        resolve(settings)
+      }
+      settingRequest.onerror = () => {
+        database.close()
+        resolve({})
+      }
+    }
+  })
 }
 
 function formatNotificationBody(body) {
