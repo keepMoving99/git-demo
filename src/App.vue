@@ -267,11 +267,13 @@ function applySavedFilter() {
 const {
   pushEnabled,
   backgroundPushAvailable,
+  pushConfigChecked,
   pushTestSending,
   serviceWorkerRegistration,
   reminderPermission,
   permissionHelpOpen,
   pushSetupHelpOpen,
+  pushBackendHelpOpen,
   restorePushState,
   enableNotifications,
   recheckNotificationPermission,
@@ -303,6 +305,11 @@ async function copyCurrentPageUrl() {
   } catch {
     showToast('请复制浏览器地址栏中的项目地址，并在普通窗口打开')
   }
+}
+
+async function retryBackgroundPushSetup() {
+  pushBackendHelpOpen.value = false
+  await enableNotifications()
 }
 
 async function submitAuth() {
@@ -1376,21 +1383,21 @@ onUnmounted(() => {
             </span>
             <span class="reminder-state-copy">
               <strong>任务提醒</strong>
-              <small>{{ pushEnabled ? '关闭页面后仍可接收' : reminderPermission === 'denied' ? '浏览器已阻止通知，请在网站设置中允许' : backgroundPushAvailable ? '开启后可在关闭页面后提醒' : reminderPermission === 'granted' ? '当前仅页面打开时提醒' : '开启后页面打开时提醒' }}</small>
+              <small>{{ pushEnabled ? '关闭标签页后仍可接收' : reminderPermission === 'denied' ? '浏览器已阻止通知，请在网站设置中允许' : pushConfigChecked && !backgroundPushAvailable ? '后台推送未配置，关掉标签页不会提醒' : backgroundPushAvailable ? '开启后可在关闭标签页后提醒' : reminderPermission === 'granted' ? '当前仅页面打开时提醒' : '开启后页面打开时提醒' }}</small>
             </span>
-            <span class="reminder-state-badge" :class="{ active: pushEnabled }">{{ pushEnabled ? '后台已开' : reminderPermission === 'denied' ? '权限受阻' : backgroundPushAvailable ? '待开启' : reminderPermission === 'granted' ? '页面可用' : '未授权' }}</span>
+            <span class="reminder-state-badge" :class="{ active: pushEnabled, unavailable: pushConfigChecked && !backgroundPushAvailable && reminderPermission !== 'denied' }">{{ pushEnabled ? '后台已开' : reminderPermission === 'denied' ? '权限受阻' : pushConfigChecked && !backgroundPushAvailable ? '后台未配置' : backgroundPushAvailable ? '待开启' : reminderPermission === 'granted' ? '页面可用' : '未授权' }}</span>
           </div>
           <div class="reminder-actions">
             <button
               class="reminder-toggle"
-              :class="{ enabled: pushEnabled }"
+              :class="{ enabled: pushEnabled, 'reminder-setup-needed': pushConfigChecked && !backgroundPushAvailable && reminderPermission !== 'denied' }"
               type="button"
               :aria-pressed="pushEnabled"
-              :aria-label="pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒'"
-              :title="pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒'"
+              :aria-label="pushEnabled ? '关闭后台提醒' : pushConfigChecked && !backgroundPushAvailable ? '查看后台提醒开启流程' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒'"
+              :title="pushEnabled ? '关闭后台提醒' : pushConfigChecked && !backgroundPushAvailable ? '查看后台提醒开启流程' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒'"
               @click="pushEnabled ? disableNotifications() : enableNotifications()"
             >
-              <span class="reminder-action-label">{{ pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒' }}</span>
+              <span class="reminder-action-label">{{ pushEnabled ? '关闭后台提醒' : pushConfigChecked && !backgroundPushAvailable ? '查看开启流程' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒' }}</span>
               <span class="reminder-mobile-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none">
                   <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
@@ -1588,6 +1595,32 @@ onUnmounted(() => {
         </div>
         <footer class="dialog-actions permission-help-actions">
           <button class="primary-button" type="button" @click="pushSetupHelpOpen = false">知道了</button>
+        </footer>
+      </section>
+    </div>
+
+    <div v-if="pushBackendHelpOpen" class="modal-backdrop permission-help-backdrop" @click.self="pushBackendHelpOpen = false">
+      <section class="task-dialog permission-help-dialog" role="dialog" aria-modal="true" aria-labelledby="push-backend-help-title">
+        <header class="dialog-header">
+          <div>
+            <span class="dialog-kicker">BACKGROUND REMINDERS</span>
+            <h2 id="push-backend-help-title">后台推送还没有启用</h2>
+          </div>
+          <button class="dialog-close" type="button" aria-label="关闭" @click="pushBackendHelpOpen = false">×</button>
+        </header>
+        <div class="permission-help-content">
+          <p>当前只能在项目页面打开时检查提醒，关闭标签页后不会提醒。检查结果显示后端尚未加载 Web Push 配置；本机密钥文件 <code>%USERPROFILE%\.task-api\vapid.properties</code> 已存在，后端重启后应能重新读取。</p>
+          <ol>
+            <li>在 IntelliJ 中停止正在运行的 task-api 后端。</li>
+            <li>重新启动 task-api，等待启动完成。</li>
+            <li>刷新本项目页面，点击“后端已重启，重新检查”。</li>
+            <li>看到“后台已开”后，先点“测试通知”确认，再关闭项目标签页。</li>
+          </ol>
+          <p class="permission-help-note">如果重启后仍显示未配置，请检查 IntelliJ 运行配置中是否把 VAPID_PUBLIC_KEY 或 VAPID_PRIVATE_KEY 留成空值，或后端是否使用了不同的 Windows 用户启动。关掉项目标签页后，后端和 Chrome 仍需运行；若完全退出 Chrome，请在 Chrome 设置的“系统”中开启“关闭 Google Chrome 后继续运行后台应用”。</p>
+        </div>
+        <footer class="dialog-actions permission-help-actions">
+          <button class="secondary-button" type="button" @click="pushBackendHelpOpen = false">稍后处理</button>
+          <button class="primary-button" type="button" @click="retryBackgroundPushSetup">后端已重启，重新检查</button>
         </footer>
       </section>
     </div>

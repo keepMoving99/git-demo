@@ -8,9 +8,11 @@ export function useReminderNotifications({
 }) {
   const pushEnabled = ref(false);
   const backgroundPushAvailable = ref(false);
+  const pushConfigChecked = ref(false);
   const pushTestSending = ref(false);
   const permissionHelpOpen = ref(false);
   const pushSetupHelpOpen = ref(false);
+  const pushBackendHelpOpen = ref(false);
   const serviceWorkerRegistration = ref(null);
   const reminderPermission = ref(
     typeof Notification === "undefined"
@@ -32,6 +34,7 @@ export function useReminderNotifications({
         await navigator.serviceWorker.register("/sw.js");
       const vapid = await request("/api/push/vapid-public-key");
       backgroundPushAvailable.value = Boolean(vapid.enabled && vapid.publicKey);
+      pushConfigChecked.value = true;
       if (
         !backgroundPushAvailable.value ||
         Notification.permission !== "granted"
@@ -88,10 +91,11 @@ export function useReminderNotifications({
         (await navigator.serviceWorker.register("/sw.js"));
       const vapid = await request("/api/push/vapid-public-key");
       backgroundPushAvailable.value = Boolean(vapid.enabled && vapid.publicKey);
+      pushConfigChecked.value = true;
       if (!backgroundPushAvailable.value) {
         pushEnabled.value = false;
         startReminderPolling();
-        showToast("通知权限已开启；后台推送未配置，应用打开时可收到提醒");
+        pushBackendHelpOpen.value = true;
         return;
       }
       const subscription = await getOrCreateSubscription(
@@ -114,7 +118,6 @@ export function useReminderNotifications({
           errorMessage,
         )
       ) {
-        backgroundPushAvailable.value = false;
         pushSetupHelpOpen.value = true;
         return;
       }
@@ -344,9 +347,11 @@ export function useReminderNotifications({
   return {
     pushEnabled,
     backgroundPushAvailable,
+    pushConfigChecked,
     pushTestSending,
     permissionHelpOpen,
     pushSetupHelpOpen,
+    pushBackendHelpOpen,
     serviceWorkerRegistration,
     reminderPermission,
     restorePushState,
