@@ -7,6 +7,7 @@ import LegacyScheduleRepair from './components/LegacyScheduleRepair.vue'
 import TaskCard from './components/TaskCard.vue'
 import TaskActionConfirmationDialog from './components/TaskActionConfirmationDialog.vue'
 import TaskEditorDialog from './components/TaskEditorDialog.vue'
+import TaskAnalytics from './components/TaskAnalytics.vue'
 import WorkspaceHero from './components/WorkspaceHero.vue'
 import { useReminderNotifications } from './composables/useReminderNotifications.js'
 import { parseQuickCapture } from './utils/quickCaptureParser.js'
@@ -188,6 +189,7 @@ const currentTitle = computed(() => ({
   calendar: '周历',
   focus: '专注模式',
   review: '每周回顾',
+  analytics: '任务分析',
 }[filter.value]))
 const visibleTasks = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase()
@@ -1370,6 +1372,9 @@ onUnmounted(() => {
         <button :class="{ active: filter === 'review' }" type="button" @click="filter = 'review'">
           <span class="nav-symbol">▥</span><span>每周回顾</span>
         </button>
+        <button :class="{ active: filter === 'analytics' }" type="button" @click="filter = 'analytics'">
+          <span class="nav-symbol">▤</span><span>任务分析</span>
+        </button>
       </nav>
 
       <div class="sidebar-bottom">
@@ -1483,6 +1488,8 @@ onUnmounted(() => {
             <div v-else class="review-empty">暂时没有积压任务，继续保持轻装上阵。</div>
           </div>
         </section>
+
+        <TaskAnalytics v-else-if="filter === 'analytics'" :tasks="tasks" :now="now" />
 
         <section v-else-if="filter === 'calendar'" class="calendar-section">
           <header class="calendar-toolbar">
