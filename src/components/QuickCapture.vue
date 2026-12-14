@@ -1,7 +1,7 @@
 <script setup>
 import { computed, useId } from 'vue'
 import { parseQuickCapture } from '../utils/quickCaptureParser.js'
-import { formatDateTime } from '../utils/taskDisplay.js'
+import { dateLabel, formatDateTime, recurrenceLabel } from '../utils/taskDisplay.js'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -11,18 +11,27 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'submit'])
 const inputId = useId()
 const helperText = computed(() => {
-  if (!props.modelValue.trim()) return '支持 明天/周五、下午两点/15:30、30分钟、每周、#标签、@项目'
+  if (!props.modelValue.trim()) return '试试：10分钟后提醒我喝水、下周五15:30交报告、每周一晨跑；也可加 #标签 和 @项目'
   const parsed = parseQuickCapture(props.modelValue)
-  const categories = [parsed.project && '项目 ' + parsed.project, parsed.tags.length && '标签 ' + parsed.tags.join('、')].filter(Boolean).join(' · ')
+  const summary = []
   if (parsed.startAt) {
-    const timing = parsed.reminderAt
-      ? '将安排 ' + formatDateTime(parsed.startAt) + ' 开始并提醒'
-      : '将安排 ' + formatDateTime(parsed.startAt) + ' 开始（不发送提醒）'
-    return categories ? timing + ' · ' + categories : timing
+    summary.push('开始 ' + formatDateTime(parsed.startAt))
+    summary.push(parsed.reminderAt ? '到时提醒' : '不发送提醒')
+  } else if (parsed.dueAt) {
+    summary.push('截止 ' + formatDateTime(parsed.dueAt))
+    summary.push(parsed.reminderAt ? '到时提醒' : '不发送提醒')
+  } else if (parsed.plannedDate) {
+    summary.push('加入 ' + dateLabel(parsed.plannedDate) + ' 计划')
   }
-  if (parsed.reminderRequested) return '识别到提醒意图；请补充具体时间，例如“明天下午两点”'
-  if (categories) return '收集后会归入' + categories
-  return '未识别到具体时间，收集后不会自动提醒'
+  if (parsed.estimatedMinutesSpecified) summary.push('预计 ' + parsed.estimatedMinutes + ' 分钟')
+  if (parsed.recurrenceRule) summary.push(recurrenceLabel(parsed.recurrenceRule))
+  if (parsed.priority === 'HIGH') summary.push('高优先级')
+  if (parsed.project) summary.push('项目 ' + parsed.project)
+  if (parsed.tags.length) summary.push('标签 ' + parsed.tags.join('、'))
+  if (parsed.reminderRequested && !parsed.startAt && !parsed.dueAt) {
+    summary.push('补充时间后即可安排提醒')
+  }
+  return summary.length ? '识别结果：' + summary.join(' · ') : '将作为普通任务收集，可稍后再补充时间和提醒'
 })
 </script>
 
@@ -36,7 +45,7 @@ const helperText = computed(() => {
         :value="modelValue"
         :aria-describedby="inputId + '-hint'"
         maxlength="500"
-        placeholder="例如：明天下午两点听歌 30分钟 #休息 @个人安排"
+        placeholder="例如：十分钟后提醒我喝水，或下周五下午三点前交报告"
         @input="emit('update:modelValue', $event.target.value)"
       />
       <small :id="inputId + '-hint'">{{ helperText }}</small>

@@ -17,7 +17,7 @@ const props = defineProps({
   selectionMode: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['toggle', 'skip', 'edit', 'delete', 'snooze', 'toggle-subtask', 'select'])
+const emit = defineEmits(['toggle', 'skip', 'edit', 'delete', 'snooze', 'enable-reminder', 'toggle-subtask', 'select'])
 
 const overdue = computed(() => isTaskOverdue(props.task, props.now))
 const started = computed(() => taskHasStarted(props.task, props.now))
@@ -58,6 +58,7 @@ const dueLabel = computed(() => formatTaskDue(props.task, props.now))
         <span v-if="task.recurrenceRule" class="repeat-meta">↻ {{ recurrenceLabel(task.recurrenceRule) }}</span>
         <span v-if="task.startAt && task.dueAt" class="range-meta">{{ formatDateTime(task.startAt) }} — {{ formatDateTime(task.dueAt) }}</span>
         <span v-if="task.reminderAt && !task.completed" class="reminder-meta" title="已设置提醒">♧ {{ formatDateTime(task.reminderAt) }}</span>
+        <button v-else-if="(task.startAt || task.dueAt) && !task.completed" class="reminder-meta reminder-enable" type="button" title="按任务时间开启提醒" @click="emit('enable-reminder', task)">♧ 设置提醒</button>
       </div>
     </div>
     <div class="task-actions">
@@ -86,5 +87,18 @@ const dueLabel = computed(() => formatTaskDue(props.task, props.now))
     transform: scale(.55);
     opacity: 0;
   }
+}
+
+.reminder-enable {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #286854;
+  font: inherit;
+  cursor: pointer;
+}
+
+.reminder-enable:hover {
+  text-decoration: underline;
 }
 </style>

@@ -1,5 +1,5 @@
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open('xuxu-shell-v2').then((cache) => cache.addAll([
+  event.waitUntil(caches.open('xuxu-shell-v4').then((cache) => cache.addAll([
     '/', '/manifest.webmanifest', '/favicon.svg',
   ])).catch(() => {}))
   self.skipWaiting()
@@ -7,7 +7,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys().then((keys) => Promise.all(
-    keys.filter((key) => key.startsWith('xuxu-shell-') && key !== 'xuxu-shell-v2').map((key) => caches.delete(key)),
+    keys.filter((key) => key.startsWith('xuxu-shell-') && key !== 'xuxu-shell-v4').map((key) => caches.delete(key)),
   )).then(() => self.clients.claim()))
 })
 
@@ -18,7 +18,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then((response) => {
-      if (response.ok) caches.open('xuxu-shell-v2').then((cache) => cache.put('/', response.clone()))
+      if (response.ok) caches.open('xuxu-shell-v4').then((cache) => cache.put('/', response.clone()))
       return response
     }).catch(async () => (await caches.match(request)) || (await caches.match('/'))))
     return
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (event) => {
   if (['script', 'style', 'image', 'font'].includes(request.destination)) {
     event.respondWith(caches.match(request).then((cached) => {
       const fresh = fetch(request).then((response) => {
-        if (response.ok) caches.open('xuxu-shell-v2').then((cache) => cache.put(request, response.clone()))
+        if (response.ok) caches.open('xuxu-shell-v4').then((cache) => cache.put(request, response.clone()))
         return response
       })
       return cached || fresh
@@ -43,14 +43,33 @@ self.addEventListener('push', (event) => {
     payload = { body: event.data ? event.data.text() : '' }
   }
 
-  event.waitUntil(self.registration.showNotification(payload.title || '循序任务提醒', {
-    body: payload.body || '有一项任务需要处理',
+  event.waitUntil(showReminder(payload))
+})
+
+async function showReminder(payload) {
+  const isTest = payload.tag === 'task-reminder-test' && Boolean(payload.testId)
+  const notification = self.registration.showNotification(payload.title || '循序任务提醒', {
+    body: formatNotificationBody(payload.body || '有一项任务需要处理'),
     tag: payload.tag || 'task-reminder',
+    renotify: isTest,
     icon: '/favicon.svg',
     badge: '/favicon.svg',
     data: { url: payload.url || '/' },
-  }))
-})
+  })
+  if (!isTest) return notification
+
+  const shown = await notification.then(() => true, () => false)
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  for (const client of windows) {
+    client.postMessage({ type: 'push-test-result', testId: payload.testId, shown })
+  }
+}
+
+function formatNotificationBody(body) {
+  return body.replace(/(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?/g,
+    (_match, year, month, day, hour, minute) =>
+      Number(month) + '月' + Number(day) + '日 ' + String(hour).padStart(2, '0') + ':' + minute)
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()

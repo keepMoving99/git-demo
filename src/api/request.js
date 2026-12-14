@@ -8,7 +8,8 @@ export function createApiRequest({ getAccessToken, onUnauthorized }) {
     const response = await fetch(path, { ...options, headers })
     if (response.status === 204) return null
     const contentType = response.headers.get('content-type') || ''
-    const payload = contentType.includes('application/json') ? await response.json() : null
+    const isJsonResponse = contentType.includes('application/json') || contentType.includes('application/problem+json')
+    const payload = isJsonResponse ? await response.json() : null
     if (response.status === 401 && getAccessToken()) {
       onUnauthorized()
       throw new Error('登录已过期，请重新登录')

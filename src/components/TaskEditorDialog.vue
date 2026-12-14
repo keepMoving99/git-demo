@@ -13,7 +13,7 @@ const { open, form, templates, editingTaskId, saving, error } = toRefs(props)
 
 const emit = defineEmits([
   'close', 'submit', 'apply-template', 'delete-template', 'save-template',
-  'change-focus-rank', 'change-reminder',
+  'change-focus-rank', 'change-reminder', 'change-schedule',
 ])
 const subtaskDraft = ref('')
 
@@ -88,8 +88,8 @@ function handleFocusChange(event) {
         </div>
 
         <div class="form-grid">
-          <div class="form-field"><label for="task-start">开始时间 <span class="optional-label">选填</span></label><input id="task-start" v-model="form.startAt" type="datetime-local" /></div>
-          <div class="form-field"><label for="task-due">截止时间 <span class="optional-label">选填</span></label><input id="task-due" v-model="form.dueAt" type="datetime-local" /></div>
+          <div class="form-field"><label for="task-start">开始时间 <span class="optional-label">选填</span></label><input id="task-start" v-model="form.startAt" type="datetime-local" @change="emit('change-schedule')" /></div>
+          <div class="form-field"><label for="task-due">截止时间 <span class="optional-label">选填</span></label><input id="task-due" v-model="form.dueAt" type="datetime-local" @change="emit('change-schedule')" /></div>
         </div>
 
         <div class="form-grid">
@@ -104,7 +104,7 @@ function handleFocusChange(event) {
             <option value="60">提前 1 小时</option><option value="1440">提前 1 天</option><option value="custom">自定义时间</option>
           </select>
           <input v-if="form.reminderMode === 'custom'" v-model="form.customReminderAt" class="custom-reminder-input" type="datetime-local" aria-label="自定义提醒时间" />
-          <small v-if="!form.dueAt && !form.startAt" class="field-hint">先设置开始或截止时间，再选择提醒。</small>
+          <small v-if="!form.dueAt && !form.startAt" class="field-hint">设置开始或截止时间后，将按当前选项提醒；新任务默认在开始时间提醒。</small>
         </div>
 
         <div class="form-grid aligned-form-grid">

@@ -51,11 +51,20 @@ const authError = ref('')
 const pageError = ref('')
 const formError = ref('')
 const toast = ref('')
+const permissionSettingsUrl = computed(() => {
+  const browserScheme = /Edg\//.test(navigator.userAgent) ? 'edge' : 'chrome'
+  return (
+    browserScheme +
+    '://settings/content/siteDetails?site=' +
+    encodeURIComponent(window.location.origin)
+  )
+})
 const loading = ref(false)
 const savingTask = ref(false)
 const savingQuickTask = ref(false)
 const repairingLegacyTasks = ref(false)
 const taskDialogOpen = ref(false)
+const reminderSelectionTouched = ref(false)
 const taskAwaitingCompletion = ref(null)
 const taskAwaitingDeletion = ref(null)
 const tasksAwaitingBulkDeletion = ref([])
@@ -81,7 +90,7 @@ const taskForm = reactive({
   project: '',
   tagsText: '',
   subtasks: [],
-  reminderMode: 'none',
+  reminderMode: '0',
   customReminderAt: '',
 })
 
@@ -258,11 +267,16 @@ function applySavedFilter() {
 const {
   pushEnabled,
   backgroundPushAvailable,
+  pushTestSending,
   serviceWorkerRegistration,
   reminderPermission,
+  permissionHelpOpen,
+  pushSetupHelpOpen,
   restorePushState,
   enableNotifications,
+  recheckNotificationPermission,
   disableNotifications,
+  sendTestNotification,
   startReminderPolling,
   stopReminderPolling,
   pollReminders,
@@ -272,6 +286,24 @@ const {
   getAccessToken: () => accessToken.value,
   showToast,
 })
+
+async function copyPermissionSettingsUrl() {
+  try {
+    await navigator.clipboard.writeText(permissionSettingsUrl.value)
+    showToast('浏览器设置地址已复制，请粘贴到地址栏打开')
+  } catch {
+    showToast('请在地址栏输入：' + permissionSettingsUrl.value)
+  }
+}
+
+async function copyCurrentPageUrl() {
+  try {
+    await navigator.clipboard.writeText(window.location.href)
+    showToast('项目地址已复制，请粘贴到普通浏览器窗口打开')
+  } catch {
+    showToast('请复制浏览器地址栏中的项目地址，并在普通窗口打开')
+  }
+}
 
 async function submitAuth() {
   loading.value = true
@@ -518,8 +550,9 @@ function resetTaskForm() {
   taskForm.project = ''
   taskForm.tagsText = ''
   taskForm.subtasks = []
-  taskForm.reminderMode = 'none'
+  taskForm.reminderMode = '0'
   taskForm.customReminderAt = ''
+  reminderSelectionTouched.value = false
   formError.value = ''
 }
 
@@ -547,6 +580,7 @@ function openTaskDialog(task = null, plannedDate = '') {
       const reminderBoundary = task.dueAt || task.startAt
       const minutes = reminderBoundary ? Math.round((new Date(reminderBoundary) - new Date(task.reminderAt)) / 60000) : NaN
       taskForm.reminderMode = [0, 10, 60, 1440].includes(minutes) ? String(minutes) : 'custom'
+      reminderSelectionTouched.value = true
     }
   }
   taskDialogOpen.value = true
@@ -569,12 +603,17 @@ function reminderValue() {
 
 function chooseReminder(value) {
   taskForm.reminderMode = value
+  reminderSelectionTouched.value = true
   const scheduledAt = taskForm.dueAt || taskForm.startAt
   if (value === 'custom' && scheduledAt && !taskForm.customReminderAt) {
     const suggested = new Date(scheduledAt)
     suggested.setMinutes(suggested.getMinutes() - 10)
     taskForm.customReminderAt = localDateTime(suggested)
   }
+}
+
+function handleTaskScheduleChange() {
+  if (!reminderSelectionTouched.value) taskForm.reminderMode = '0'
 }
 
 function changeFocusRank(value) {
@@ -645,6 +684,7 @@ async function addQuickTask() {
   const reminderRequested = parsed.reminderRequested
   const taskDraft = { ...parsed }
   delete taskDraft.reminderRequested
+  delete taskDraft.estimatedMinutesSpecified
   savingQuickTask.value = true
   pageError.value = ''
   try {
@@ -652,14 +692,20 @@ async function addQuickTask() {
     tasks.value = [task, ...tasks.value]
     persistOfflineState()
     quickCapture.value = ''
-    if (task.startAt && task.reminderAt) {
+    if (task.dueAt && task.reminderAt) {
+      showToast('已安排 ' + formatDateTime(task.dueAt) + ' 截止；到时会提醒你')
+    } else if (task.dueAt) {
+      showToast('已安排 ' + formatDateTime(task.dueAt) + ' 截止')
+    } else if (task.startAt && task.reminderAt) {
       showToast('已安排 ' + formatDateTime(task.startAt) + ' 开始；到时会提醒你')
     } else if (task.startAt) {
       showToast('已安排 ' + formatDateTime(task.startAt) + ' 开始')
+    } else if (reminderRequested) {
+      showToast('任务已收集；补充具体时间后才能安排提醒')
+    } else if (task.plannedDate) {
+      showToast('已加入 ' + dateLabel(task.plannedDate) + ' 的计划')
     } else {
-      showToast(reminderRequested
-        ? '任务已收集；请补充具体时间才能安排提醒'
-        : '已快速收集任务')
+      showToast('已快速收集任务')
     }
     if (!pushEnabled.value) pollReminders()
   } catch (error) {
@@ -781,11 +827,11 @@ async function saveTask() {
     if (editingTaskId.value) {
       const updated = await taskApi.updateTask(editingTaskId.value, body)
       tasks.value = tasks.value.map((task) => task.id === updated.id ? updated : task)
-      showToast('任务已更新')
+      showToast(reminderAt ? '任务已更新；将在 ' + formatDateTime(reminderAt) + ' 提醒' : '任务已更新')
     } else {
       const created = await taskApi.createTask(body)
       tasks.value = [created, ...tasks.value]
-      showToast('任务已添加')
+      showToast(reminderAt ? '任务已添加；将在 ' + formatDateTime(reminderAt) + ' 提醒' : '任务已添加')
     }
     persistOfflineState()
     closeTaskDialog()
@@ -948,6 +994,12 @@ async function snoozeTask(task, minutes) {
     plannedDate,
     focusRank: shiftMinutes ? null : task.focusRank,
   }, '提醒已延后')
+}
+
+async function enableTaskReminder(task) {
+  const reminderAt = task.dueAt || task.startAt
+  if (!reminderAt) return
+  await persistTaskUpdate({ ...task, reminderAt }, '已开启提醒：' + formatDateTime(reminderAt))
 }
 
 async function toggleSubtask(task, subtaskId) {
@@ -1315,11 +1367,41 @@ onUnmounted(() => {
         <div v-if="offlineMode || offlineQueueCount" class="offline-status" :class="{ syncing: !offlineMode && offlineQueueCount }">
           <span class="offline-dot"></span>{{ offlineMode ? '离线使用中' : '待同步 ' + offlineQueueCount + ' 项' }}
         </div>
-        <button class="reminder-toggle" type="button" @click="pushEnabled ? disableNotifications() : enableNotifications()">
-          <span class="bell-icon" aria-hidden="true">♧</span>
-          <span>{{ pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : reminderPermission === 'granted' ? '仅应用打开时提醒' : '开启桌面提醒' }}</span>
-          <span class="toggle-dot" :class="{ enabled: pushEnabled || reminderPermission === 'granted' }"></span>
-        </button>
+        <div class="reminder-controls" :class="{ 'reminder-controls-enabled': pushEnabled }">
+          <div class="reminder-state">
+            <span class="bell-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+              </svg>
+            </span>
+            <span class="reminder-state-copy">
+              <strong>任务提醒</strong>
+              <small>{{ pushEnabled ? '关闭页面后仍可接收' : reminderPermission === 'denied' ? '浏览器已阻止通知，请在网站设置中允许' : backgroundPushAvailable ? '开启后可在关闭页面后提醒' : reminderPermission === 'granted' ? '当前仅页面打开时提醒' : '开启后页面打开时提醒' }}</small>
+            </span>
+            <span class="reminder-state-badge" :class="{ active: pushEnabled }">{{ pushEnabled ? '后台已开' : reminderPermission === 'denied' ? '权限受阻' : backgroundPushAvailable ? '待开启' : reminderPermission === 'granted' ? '页面可用' : '未授权' }}</span>
+          </div>
+          <div class="reminder-actions">
+            <button
+              class="reminder-toggle"
+              :class="{ enabled: pushEnabled }"
+              type="button"
+              :aria-pressed="pushEnabled"
+              :aria-label="pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒'"
+              :title="pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒'"
+              @click="pushEnabled ? disableNotifications() : enableNotifications()"
+            >
+              <span class="reminder-action-label">{{ pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : '开启页面提醒' }}</span>
+              <span class="reminder-mobile-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+                </svg>
+              </span>
+            </button>
+            <button v-if="pushEnabled" class="reminder-test" type="button" :disabled="pushTestSending" @click="sendTestNotification">
+              {{ pushTestSending ? '发送中…' : '测试通知' }}
+            </button>
+          </div>
+        </div>
         <div class="account-row">
           <span class="avatar">{{ initials(signedInUsername) }}</span>
           <div class="account-name"><strong>{{ signedInUsername }}</strong><small>个人空间</small></div>
@@ -1441,7 +1523,7 @@ onUnmounted(() => {
 
           <p v-if="pageError" class="error-message page-error" role="alert">{{ pageError }}</p>
           <TransitionGroup name="task-list" tag="div" class="task-list">
-            <TaskCard v-for="task in visibleTasks" :key="task.id" :task="task" :now="now" :selected="selectedTaskIds.includes(String(task.id))" :selection-mode="selectionMode" @toggle="toggleTask" @skip="skipTask" @edit="openTaskDialog" @delete="requestTaskDeletion" @snooze="snoozeTask" @toggle-subtask="toggleSubtask" @select="toggleTaskSelection" />
+            <TaskCard v-for="task in visibleTasks" :key="task.id" :task="task" :now="now" :selected="selectedTaskIds.includes(String(task.id))" :selection-mode="selectionMode" @toggle="toggleTask" @skip="skipTask" @edit="openTaskDialog" @delete="requestTaskDeletion" @snooze="snoozeTask" @enable-reminder="enableTaskReminder" @toggle-subtask="toggleSubtask" @select="toggleTaskSelection" />
             <div v-if="!visibleTasks.length" key="empty-state" class="empty-state">
               <div class="empty-orbit"><span>✓</span></div>
               <h3>{{ searchQuery ? '没有找到匹配的任务' : filter === 'today' ? '今天还没有安排' : filter === 'overdue' ? '没有逾期任务' : filter === 'completed' ? '完成的任务会出现在这里' : '一切都已安排妥当' }}</h3>
@@ -1456,6 +1538,59 @@ onUnmounted(() => {
     <Transition name="toast">
       <div v-if="toast" class="toast-message" role="status"><span class="toast-check">✓</span>{{ toast }}</div>
     </Transition>
+
+    <div v-if="permissionHelpOpen" class="modal-backdrop permission-help-backdrop" @click.self="permissionHelpOpen = false">
+      <section class="task-dialog permission-help-dialog" role="dialog" aria-modal="true" aria-labelledby="permission-help-title">
+        <header class="dialog-header">
+          <div>
+            <span class="dialog-kicker">BROWSER PERMISSION</span>
+            <h2 id="permission-help-title">允许此网站发送通知</h2>
+          </div>
+          <button class="dialog-close" type="button" aria-label="关闭" @click="permissionHelpOpen = false">×</button>
+        </header>
+        <div class="permission-help-content">
+          <p>浏览器当前已阻止通知。网页无法替你解除这个权限，需要在浏览器设置中手动改为“允许”。如果你正在使用 Chrome 无痕窗口，通知权限会被强制关闭，设置页也无法开启；请改用普通窗口。</p>
+          <ol>
+            <li>点击地址栏左侧的网站设置图标。</li>
+            <li>打开“网站设置”或“权限”，找到“通知”。</li>
+            <li>将通知改为“允许”，然后回到这里重新检查。</li>
+          </ol>
+          <div class="permission-help-links">
+            <a class="secondary-button" :href="permissionSettingsUrl" target="_blank" rel="noopener">打开浏览器通知设置</a>
+            <button class="secondary-button permission-settings-copy" type="button" @click="copyPermissionSettingsUrl">复制设置地址</button>
+          </div>
+        </div>
+        <footer class="dialog-actions permission-help-actions">
+          <button class="secondary-button" type="button" @click="permissionHelpOpen = false">稍后处理</button>
+          <button class="primary-button" type="button" @click="recheckNotificationPermission">我已允许，重新检查</button>
+        </footer>
+      </section>
+    </div>
+
+    <div v-if="pushSetupHelpOpen" class="modal-backdrop permission-help-backdrop" @click.self="pushSetupHelpOpen = false">
+      <section class="task-dialog permission-help-dialog" role="dialog" aria-modal="true" aria-labelledby="push-setup-help-title">
+        <header class="dialog-header">
+          <div>
+            <span class="dialog-kicker">BACKGROUND REMINDERS</span>
+            <h2 id="push-setup-help-title">此窗口无法开启后台提醒</h2>
+          </div>
+          <button class="dialog-close" type="button" aria-label="关闭" @click="pushSetupHelpOpen = false">×</button>
+        </header>
+        <div class="permission-help-content">
+          <p>浏览器拒绝了后台推送注册。Chrome 无痕模式会限制通知和后台推送，因此没有可在无痕窗口中打开的权限开关。</p>
+          <ol>
+            <li>关闭当前无痕窗口，打开普通 Chrome 窗口。</li>
+            <li>在普通窗口打开本项目并登录。</li>
+            <li>点击“开启后台提醒”，并在浏览器询问时选择“允许”。</li>
+          </ol>
+          <p class="permission-help-note">继续使用无痕窗口时，只有项目页面保持打开才能检查并提示任务；关闭标签页后不会触发后台提醒。</p>
+          <button class="secondary-button" type="button" @click="copyCurrentPageUrl">复制项目地址到普通窗口</button>
+        </div>
+        <footer class="dialog-actions permission-help-actions">
+          <button class="primary-button" type="button" @click="pushSetupHelpOpen = false">知道了</button>
+        </footer>
+      </section>
+    </div>
 
     <TaskActionConfirmationDialog
       :task="taskAwaitingCompletion"
@@ -1485,6 +1620,6 @@ onUnmounted(() => {
 
     <TaskEditorDialog :open="taskDialogOpen" :form="taskForm" :templates="templates" :editing-task-id="editingTaskId" :saving="savingTask" :error="formError"
       @close="closeTaskDialog" @submit="saveTask" @apply-template="applyTemplate" @delete-template="deleteTemplate"
-      @save-template="saveCurrentAsTemplate" @change-focus-rank="changeFocusRank" @change-reminder="chooseReminder" />
+      @save-template="saveCurrentAsTemplate" @change-focus-rank="changeFocusRank" @change-reminder="chooseReminder" @change-schedule="handleTaskScheduleChange" />
   </main>
 </template>

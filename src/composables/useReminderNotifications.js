@@ -8,6 +8,9 @@ export function useReminderNotifications({
 }) {
   const pushEnabled = ref(false);
   const backgroundPushAvailable = ref(false);
+  const pushTestSending = ref(false);
+  const permissionHelpOpen = ref(false);
+  const pushSetupHelpOpen = ref(false);
   const serviceWorkerRegistration = ref(null);
   const reminderPermission = ref(
     typeof Notification === "undefined"
@@ -58,13 +61,18 @@ export function useReminderNotifications({
       showToast("当前浏览器不支持桌面提醒");
       return;
     }
-    const permission =
-      Notification.permission === "granted"
-        ? "granted"
-        : await Notification.requestPermission();
+    if (Notification.permission === "denied") {
+      reminderPermission.value = "denied";
+      permissionHelpOpen.value = true;
+      startReminderPolling();
+      return;
+    }
+    const permission = Notification.permission === "granted"
+      ? "granted"
+      : await Notification.requestPermission();
     reminderPermission.value = permission;
     if (permission !== "granted") {
-      showToast("未获得通知权限；应用打开时会显示提醒");
+      permissionHelpOpen.value = true;
       startReminderPolling();
       return;
     }
@@ -100,8 +108,33 @@ export function useReminderNotifications({
     } catch (error) {
       pushEnabled.value = false;
       startReminderPolling();
-      showToast(error.message || "后台推送设置失败；应用打开时仍可提醒");
+      const errorMessage = String(error?.message || error || "");
+      if (
+        /registration failed.*permission denied|permission denied/i.test(
+          errorMessage,
+        )
+      ) {
+        backgroundPushAvailable.value = false;
+        pushSetupHelpOpen.value = true;
+        return;
+      }
+      showToast("后台提醒设置失败；请退出无痕模式或检查浏览器权限，页面打开时仍会检查提醒");
     }
+  }
+
+  async function recheckNotificationPermission() {
+    if (typeof Notification === "undefined") {
+      permissionHelpOpen.value = false;
+      showToast("当前浏览器不支持桌面通知");
+      return;
+    }
+    reminderPermission.value = Notification.permission;
+    if (Notification.permission === "granted") {
+      permissionHelpOpen.value = false;
+      await enableNotifications();
+      return;
+    }
+    showToast("权限仍未开启，请先在浏览器的网站设置中选择“允许”");
   }
 
   async function disableNotifications() {
@@ -121,6 +154,69 @@ export function useReminderNotifications({
     } catch (error) {
       showToast(error.message || "关闭后台提醒失败");
     }
+  }
+
+  async function sendTestNotification() {
+    if (!pushEnabled.value || pushTestSending.value) return;
+    pushTestSending.value = true;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 18000);
+    const testId = crypto.randomUUID();
+    let acknowledgement;
+    try {
+      const subscription = await serviceWorkerRegistration.value?.pushManager.getSubscription();
+      if (!subscription) throw new Error("当前浏览器订阅已失效，请重新开启后台提醒");
+      acknowledgement = waitForTestNotification(testId);
+      await request("/api/push/test", {
+        method: "POST",
+        body: JSON.stringify({ endpoint: subscription.endpoint, testId }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      const result = await acknowledgement.promise;
+      if (result === true) {
+        showToast("当前浏览器已收到测试推送；通知已交给系统显示");
+      } else if (result === false) {
+        showToast("浏览器收到推送，但无法显示通知；请检查系统通知权限");
+      } else {
+        showToast("推送服务已接受消息，但当前浏览器没有回执；请检查浏览器通知和网络");
+      }
+    } catch (error) {
+      acknowledgement?.cancel();
+      showToast(controller.signal.aborted
+        ? "后端连接推送服务超时；请检查本机代理和后端日志"
+        : error.message || "测试推送失败；请检查后台服务和浏览器订阅");
+    } finally {
+      clearTimeout(timeoutId);
+      pushTestSending.value = false;
+    }
+  }
+
+  function waitForTestNotification(testId) {
+    let timeoutId;
+    let settled = false;
+    let resolveResult;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      navigator.serviceWorker.removeEventListener("message", handleMessage);
+      resolveResult(result);
+    };
+    const handleMessage = (event) => {
+      if (event.data?.type === "push-test-result" && event.data.testId === testId) {
+        finish(Boolean(event.data.shown));
+      }
+    };
+    const promise = new Promise((resolve) => {
+      resolveResult = resolve;
+      navigator.serviceWorker.addEventListener("message", handleMessage);
+      timeoutId = setTimeout(() => finish(null), 10000);
+    });
+    return {
+      promise,
+      cancel: () => finish(null),
+    };
   }
 
   async function presentReminder(task) {
@@ -159,7 +255,7 @@ export function useReminderNotifications({
   }
 
   async function pollReminders() {
-    if (!getAccessToken() || pushEnabled.value || polling) return;
+    if (!getAccessToken() || polling) return;
     polling = true;
     try {
       const dueTasks = await taskApi.listDueReminders();
@@ -182,7 +278,7 @@ export function useReminderNotifications({
       typeof Notification === "undefined"
         ? "unsupported"
         : Notification.permission;
-    if (!getAccessToken() || pushEnabled.value) return;
+    if (!getAccessToken()) return;
     pollReminders();
     reminderTimer = setInterval(pollReminders, 15000);
   }
@@ -248,11 +344,16 @@ export function useReminderNotifications({
   return {
     pushEnabled,
     backgroundPushAvailable,
+    pushTestSending,
+    permissionHelpOpen,
+    pushSetupHelpOpen,
     serviceWorkerRegistration,
     reminderPermission,
     restorePushState,
     enableNotifications,
+    recheckNotificationPermission,
     disableNotifications,
+    sendTestNotification,
     startReminderPolling,
     stopReminderPolling,
     pollReminders,
