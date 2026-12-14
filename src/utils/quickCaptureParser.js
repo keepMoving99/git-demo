@@ -82,6 +82,8 @@ export function parseQuickCapture(source, now = new Date()) {
   let title = String(source || '').trim()
   const parsed = {
     title,
+    project: null,
+    tags: [],
     plannedDate: null,
     startAt: null,
     dueAt: null,
@@ -96,6 +98,14 @@ export function parseQuickCapture(source, now = new Date()) {
     if (!match) return null
     title = title.replace(match[0], ' ').trim()
     return match
+  }
+
+  parsed.tags = [...title.matchAll(/#([\u4e00-\u9fa5A-Za-z0-9_-]+)/g)].map((match) => match[1]).slice(0, 12)
+  title = title.replace(/#[\u4e00-\u9fa5A-Za-z0-9_-]+/g, ' ').trim()
+  const project = title.match(/@([\u4e00-\u9fa5A-Za-z0-9_-]+)/)
+  if (project) {
+    parsed.project = project[1]
+    title = title.replace(project[0], ' ').trim()
   }
 
   const recurrencePatterns = [

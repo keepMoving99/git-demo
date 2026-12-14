@@ -11,14 +11,17 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'submit'])
 const inputId = useId()
 const helperText = computed(() => {
-  if (!props.modelValue.trim()) return '支持 今天/明天/周五、下午两点/15:30、30分钟、每周'
+  if (!props.modelValue.trim()) return '支持 明天/周五、下午两点/15:30、30分钟、每周、#标签、@项目'
   const parsed = parseQuickCapture(props.modelValue)
+  const categories = [parsed.project && '项目 ' + parsed.project, parsed.tags.length && '标签 ' + parsed.tags.join('、')].filter(Boolean).join(' · ')
   if (parsed.startAt) {
-    return parsed.reminderAt
+    const timing = parsed.reminderAt
       ? '将安排 ' + formatDateTime(parsed.startAt) + ' 开始并提醒'
       : '将安排 ' + formatDateTime(parsed.startAt) + ' 开始（不发送提醒）'
+    return categories ? timing + ' · ' + categories : timing
   }
   if (parsed.reminderRequested) return '识别到提醒意图；请补充具体时间，例如“明天下午两点”'
+  if (categories) return '收集后会归入' + categories
   return '未识别到具体时间，收集后不会自动提醒'
 })
 </script>
@@ -33,7 +36,7 @@ const helperText = computed(() => {
         :value="modelValue"
         :aria-describedby="inputId + '-hint'"
         maxlength="500"
-        placeholder="例如：明天下午两点听歌 30分钟"
+        placeholder="例如：明天下午两点听歌 30分钟 #休息 @个人安排"
         @input="emit('update:modelValue', $event.target.value)"
       />
       <small :id="inputId + '-hint'">{{ helperText }}</small>

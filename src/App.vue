@@ -31,8 +31,20 @@ const accessToken = ref(sessionStorage.getItem('task-token') || '')
 const signedInUsername = ref(sessionStorage.getItem('task-username') || '')
 const tasks = ref([])
 const templates = ref([])
+const savedFilters = ref([])
+const activeFilterPresetId = ref('')
 const filter = ref('inbox')
 const searchQuery = ref('')
+const activeTag = ref('')
+const activeProject = ref('')
+const calendarOffsetWeeks = ref(0)
+const selectedTaskIds = ref([])
+const selectionMode = ref(false)
+const bulkProcessing = ref(false)
+const offlineMode = ref(!navigator.onLine)
+const offlineQueue = ref([])
+const focusRemainingSeconds = ref(25 * 60)
+const focusTimerRunning = ref(false)
 const quickCapture = ref('')
 const dailyCapacityMinutes = ref(240)
 const authError = ref('')
@@ -46,6 +58,8 @@ const repairingLegacyTasks = ref(false)
 const taskDialogOpen = ref(false)
 const taskAwaitingCompletion = ref(null)
 const taskAwaitingDeletion = ref(null)
+const tasksAwaitingBulkDeletion = ref([])
+const templateAwaitingDeletion = ref(null)
 const editingTaskId = ref(null)
 const searchInput = ref(null)
 const apiRequest = createApiRequest({
@@ -64,12 +78,17 @@ const taskForm = reactive({
   focusRank: '',
   recurrenceRule: '',
   templateId: '',
+  project: '',
+  tagsText: '',
+  subtasks: [],
   reminderMode: 'none',
   customReminderAt: '',
 })
 
 let clockTimer
 let toastTimer
+let focusTimer
+let syncingOfflineQueue = false
 const now = ref(new Date())
 const todayKey = computed(() => dateKey(now.value))
 const legacyScheduleCandidates = computed(() => tasks.value
@@ -93,6 +112,15 @@ const legacyScheduleCandidates = computed(() => tasks.value
 const openTasks = computed(() => tasks.value.filter((task) => !task.completed))
 const completedTasks = computed(() => tasks.value.filter((task) => task.completed))
 const dueTodayTasks = computed(() => tasks.value.filter((task) => !task.completed && !task.skipped && isTaskForToday(task)))
+const focusTasks = computed(() => [...dueTodayTasks.value]
+  .sort((a, b) => {
+    const aRank = a.focusRank == null ? 99 : a.focusRank
+    const bRank = b.focusRank == null ? 99 : b.focusRank
+    if (aRank !== bRank) return aRank - bRank
+    const priorityOrder = { HIGH: 0, MEDIUM: 1, LOW: 2 }
+    return (priorityOrder[a.priority] ?? 1) - (priorityOrder[b.priority] ?? 1)
+  })
+  .slice(0, 3))
 const overdueTasks = computed(() => tasks.value.filter((task) => !task.completed && task.dueAt && new Date(task.dueAt) < now.value))
 const completedTodayCount = computed(() => tasks.value.filter((task) => task.completed && task.completedAt && dateKey(task.completedAt) === todayKey.value).length)
 const plannedMinutesToday = computed(() => tasks.value
@@ -106,6 +134,32 @@ const weekStartKey = computed(() => {
   monday.setHours(0, 0, 0, 0)
   monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7))
   return dateKey(monday)
+})
+const calendarDays = computed(() => {
+  const firstDay = new Date(weekStartKey.value + 'T00:00:00')
+  firstDay.setDate(firstDay.getDate() + calendarOffsetWeeks.value * 7)
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(firstDay)
+    date.setDate(date.getDate() + index)
+    const key = dateKey(date)
+    return {
+      key,
+      date,
+      weekday: new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(date),
+      label: new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(date),
+      isToday: key === todayKey.value,
+      tasks: tasks.value.filter((task) => !task.skipped && (task.plannedDate || (task.dueAt && dateKey(task.dueAt)) || (task.startAt && dateKey(task.startAt))) === key),
+    }
+  })
+})
+const selectedTasks = computed(() => tasks.value.filter((task) => selectedTaskIds.value.includes(String(task.id))))
+const tagOptions = computed(() => [...new Set(tasks.value.flatMap((task) => task.tags || []))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
+const projectOptions = computed(() => [...new Set(tasks.value.map((task) => task.project).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
+const offlineQueueCount = computed(() => offlineQueue.value.length)
+const focusClockLabel = computed(() => {
+  const minutes = Math.floor(focusRemainingSeconds.value / 60)
+  const seconds = focusRemainingSeconds.value % 60
+  return String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0')
 })
 const weekCreatedCount = computed(() => tasks.value.filter((task) => task.createdAt && dateKey(task.createdAt) >= weekStartKey.value).length)
 const weekCompletedCount = computed(() => tasks.value.filter((task) => task.completed && !task.skipped && task.completedAt && dateKey(task.completedAt) >= weekStartKey.value).length)
@@ -121,6 +175,8 @@ const currentTitle = computed(() => ({
   upcoming: '即将到期',
   overdue: '已逾期',
   completed: '已完成',
+  calendar: '周历',
+  focus: '专注模式',
   review: '每周回顾',
 }[filter.value]))
 const visibleTasks = computed(() => {
@@ -135,8 +191,12 @@ const visibleTasks = computed(() => {
     ) || task.completed)) return false
     if (filter.value === 'overdue' && (!task.dueAt || new Date(task.dueAt) >= now.value || task.completed)) return false
     if (filter.value === 'completed' && !task.completed) return false
-    if (filter.value === 'review') return false
-    if (query && !(task.title + ' ' + (task.description || '')).toLocaleLowerCase().includes(query)) return false
+    if (filter.value === 'focus' && !focusTasks.value.some((focusTask) => focusTask.id === task.id)) return false
+    if (filter.value === 'calendar' || filter.value === 'review') return false
+    if (activeTag.value && !(task.tags || []).includes(activeTag.value)) return false
+    if (activeProject.value && task.project !== activeProject.value) return false
+    const searchableText = [task.title, task.description, task.project, ...(task.tags || []), ...(task.subtasks || []).map((item) => item.title)].join(' ')
+    if (query && !searchableText.toLocaleLowerCase().includes(query)) return false
     return true
   })
   return result.sort((a, b) => {
@@ -167,6 +227,32 @@ function showToast(message) {
   toast.value = message
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => { toast.value = '' }, 3600)
+}
+
+function parseTags(source) {
+  return [...new Set(String(source || '').split(/[,，、\s]+/).map((tag) => tag.trim().replace(/^#/, '')).filter(Boolean))].slice(0, 12)
+}
+
+function saveCurrentFilter() {
+  if (!activeTag.value && !activeProject.value) {
+    showToast('先选择一个项目或标签，再保存筛选')
+    return
+  }
+  const fallbackName = [activeProject.value, activeTag.value && '#' + activeTag.value].filter(Boolean).join(' · ')
+  const name = window.prompt('给这个常用筛选起个名字', fallbackName)
+  if (!name?.trim()) return
+  const preset = { id: createSubtaskId(), name: name.trim(), project: activeProject.value, tag: activeTag.value }
+  savedFilters.value = [...savedFilters.value.filter((item) => item.name !== preset.name), preset]
+  activeFilterPresetId.value = preset.id
+  persistOfflineState()
+  showToast('常用筛选已保存')
+}
+
+function applySavedFilter() {
+  const preset = savedFilters.value.find((item) => item.id === activeFilterPresetId.value)
+  if (!preset) return
+  activeProject.value = preset.project || ''
+  activeTag.value = preset.tag || ''
 }
 
 const {
@@ -200,9 +286,11 @@ async function submitAuth() {
     signedInUsername.value = result.username
     sessionStorage.setItem('task-token', result.accessToken)
     sessionStorage.setItem('task-username', result.username)
+    restoreOfflineState()
     password.value = ''
     await loadTasks()
     await loadAuxiliaryData()
+    await syncOfflineQueue()
     await restorePushState()
     startReminderPolling()
   } catch (error) {
@@ -216,8 +304,193 @@ async function loadTasks() {
   pageError.value = ''
   try {
     tasks.value = await taskApi.listTasks()
+    offlineMode.value = false
+    applyQueuedTasksToCache()
+    persistOfflineState()
   } catch (error) {
-    pageError.value = error.message
+    const cachedTasks = readCachedTasks()
+    if (cachedTasks !== null) {
+      tasks.value = cachedTasks
+      applyQueuedTasksToCache()
+      offlineMode.value = true
+      pageError.value = ''
+      showToast('网络不可用，已切换到离线数据')
+    } else {
+      pageError.value = error.message
+    }
+  }
+}
+
+function localStorageKey(name) {
+  const account = (signedInUsername.value || 'guest').toLocaleLowerCase()
+  return 'xuxu:' + name + ':' + account
+}
+
+function readCachedTasks() {
+  try {
+    const value = localStorage.getItem(localStorageKey('tasks'))
+    if (value === null) return null
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function persistOfflineState() {
+  if (!signedInUsername.value) return
+  try {
+    localStorage.setItem(localStorageKey('tasks'), JSON.stringify(tasks.value))
+    localStorage.setItem(localStorageKey('queue'), JSON.stringify(offlineQueue.value))
+    localStorage.setItem(localStorageKey('templates'), JSON.stringify(templates.value))
+    localStorage.setItem(localStorageKey('filters'), JSON.stringify(savedFilters.value))
+  } catch {
+    showToast('本地空间不足，离线缓存未能保存')
+  }
+}
+
+function restoreOfflineState() {
+  try {
+    const queue = JSON.parse(localStorage.getItem(localStorageKey('queue')) || '[]')
+    offlineQueue.value = Array.isArray(queue) ? queue : []
+    const cachedTasks = readCachedTasks()
+    if (cachedTasks) tasks.value = cachedTasks
+    const cachedTemplates = JSON.parse(localStorage.getItem(localStorageKey('templates')) || '[]')
+    if (Array.isArray(cachedTemplates)) templates.value = cachedTemplates
+    const cachedFilters = JSON.parse(localStorage.getItem(localStorageKey('filters')) || '[]')
+    if (Array.isArray(cachedFilters)) savedFilters.value = cachedFilters
+    applyQueuedTasksToCache()
+  } catch {
+    offlineQueue.value = []
+  }
+}
+
+function applyQueuedTasksToCache() {
+  for (const change of offlineQueue.value) {
+    if (change.action === 'delete') {
+      tasks.value = tasks.value.filter((task) => String(task.id) !== String(change.id))
+    } else if (change.task) {
+      const exists = tasks.value.some((task) => String(task.id) === String(change.id))
+      tasks.value = exists
+        ? tasks.value.map((task) => String(task.id) === String(change.id) ? change.task : task)
+        : [change.task, ...tasks.value]
+    }
+  }
+}
+
+function queueOfflineChange(task, action = 'upsert', completion = null) {
+  const id = String(task.id)
+  const previous = offlineQueue.value.find((item) => String(item.id) === id)
+  if (action === 'delete' && id.startsWith('local-') && previous?.action === 'create') {
+    offlineQueue.value = offlineQueue.value.filter((item) => String(item.id) !== id)
+    persistOfflineState()
+    return
+  }
+  const isCreate = previous?.action === 'create' || id.startsWith('local-')
+  const next = {
+    id,
+    action: action === 'delete' ? 'delete' : isCreate ? 'create' : 'upsert',
+    task,
+    completion: completion === null ? previous?.completion ?? null : completion,
+    skipAfterSave: action === 'skip' || Boolean(previous?.skipAfterSave),
+  }
+  offlineQueue.value = [...offlineQueue.value.filter((item) => String(item.id) !== id), next]
+  persistOfflineState()
+}
+
+function createLocalTask(body) {
+  const id = 'local-' + (globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2, 8))
+  const task = {
+    description: '',
+    priority: 'MEDIUM',
+    startAt: null,
+    dueAt: null,
+    reminderAt: null,
+    plannedDate: null,
+    estimatedMinutes: 30,
+    focusRank: null,
+    recurrenceRule: null,
+    project: null,
+    tags: [],
+    subtasks: [],
+    ...body,
+    id,
+    completed: false,
+    skipped: false,
+    createdAt: now.value.toISOString(),
+    updatedAt: now.value.toISOString(),
+  }
+  tasks.value = [task, ...tasks.value]
+  queueOfflineChange(task, 'create')
+  offlineMode.value = true
+  return task
+}
+
+function createSubtaskId() {
+  return globalThis.crypto?.randomUUID?.() || 'subtask-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)
+}
+
+function isNetworkFailure(error) {
+  return !navigator.onLine || error instanceof TypeError
+    || /failed to fetch|networkerror|load failed|timeout|timed out|网络|连接失败|无法连接/i.test(error?.message || '')
+}
+
+async function syncOfflineQueue() {
+  if (syncingOfflineQueue || !navigator.onLine || !offlineQueue.value.length || !accessToken.value) return
+  syncingOfflineQueue = true
+  offlineMode.value = false
+  try {
+    for (const change of [...offlineQueue.value]) {
+      if (change.action === 'delete') {
+        if (!String(change.id).startsWith('local-')) await taskApi.deleteTask(change.id)
+        tasks.value = tasks.value.filter((task) => String(task.id) !== String(change.id))
+      } else {
+        let savedTask = String(change.id).startsWith('local-')
+          ? await taskApi.createTask(taskUpdateBody(change.task))
+          : await taskApi.updateTask(change.id, taskUpdateBody(change.task))
+        if (change.skipAfterSave) {
+          savedTask = await taskApi.skipTask(savedTask.id)
+        } else if (change.completion !== null) {
+          savedTask = await taskApi.updateCompletion(savedTask.id, change.completion)
+        }
+        tasks.value = [savedTask, ...tasks.value.filter((task) =>
+          String(task.id) !== String(change.id) && String(task.id) !== String(savedTask.id))]
+      }
+      offlineQueue.value = offlineQueue.value.filter((item) => String(item.id) !== String(change.id))
+      persistOfflineState()
+    }
+    await loadTasks()
+    showToast('离线操作已同步')
+  } catch (error) {
+    offlineMode.value = isNetworkFailure(error)
+    pageError.value = offlineMode.value ? '' : error.message
+  } finally {
+    syncingOfflineQueue = false
+  }
+}
+
+async function persistTaskUpdate(task, successMessage = '任务已更新') {
+  if (offlineMode.value || !navigator.onLine) {
+    tasks.value = tasks.value.map((item) => String(item.id) === String(task.id) ? task : item)
+    queueOfflineChange(task)
+    offlineMode.value = true
+    showToast('已保存到离线队列，联网后自动同步')
+    return
+  }
+  try {
+    const updated = await taskApi.updateTask(task.id, taskUpdateBody(task))
+    tasks.value = tasks.value.map((item) => item.id === updated.id ? updated : item)
+    persistOfflineState()
+    showToast(successMessage)
+  } catch (error) {
+    if (!isNetworkFailure(error)) {
+      pageError.value = error.message
+      return
+    }
+    tasks.value = tasks.value.map((item) => String(item.id) === String(task.id) ? task : item)
+    queueOfflineChange(task)
+    offlineMode.value = true
+    showToast('已保存到离线队列，联网后自动同步')
   }
 }
 
@@ -228,6 +501,7 @@ async function loadAuxiliaryData() {
   ])
   if (templateResult.status === 'fulfilled') templates.value = templateResult.value
   if (preferenceResult.status === 'fulfilled') dailyCapacityMinutes.value = preferenceResult.value.dailyCapacityMinutes || 240
+  persistOfflineState()
 }
 
 function resetTaskForm() {
@@ -241,14 +515,18 @@ function resetTaskForm() {
   taskForm.focusRank = ''
   taskForm.recurrenceRule = ''
   taskForm.templateId = ''
+  taskForm.project = ''
+  taskForm.tagsText = ''
+  taskForm.subtasks = []
   taskForm.reminderMode = 'none'
   taskForm.customReminderAt = ''
   formError.value = ''
 }
 
-function openTaskDialog(task = null) {
+function openTaskDialog(task = null, plannedDate = '') {
   editingTaskId.value = task?.id ?? null
   resetTaskForm()
+  if (!task && plannedDate) taskForm.plannedDate = plannedDate
   if (task) {
     taskForm.title = task.title
     taskForm.description = task.description || ''
@@ -259,6 +537,9 @@ function openTaskDialog(task = null) {
     taskForm.estimatedMinutes = task.estimatedMinutes || 30
     taskForm.focusRank = task.focusRank == null ? '' : String(task.focusRank)
     taskForm.recurrenceRule = task.recurrenceRule || ''
+    taskForm.project = task.project || ''
+    taskForm.tagsText = (task.tags || []).join(', ')
+    taskForm.subtasks = (task.subtasks || []).map((item) => ({ ...item }))
     taskForm.customReminderAt = inputDateTime(task.reminderAt)
     if (!task.reminderAt) {
       taskForm.reminderMode = 'none'
@@ -309,6 +590,9 @@ function applyTemplate() {
   taskForm.priority = template.priority || 'MEDIUM'
   taskForm.estimatedMinutes = template.estimatedMinutes || 30
   taskForm.recurrenceRule = template.recurrenceRule || ''
+  taskForm.project = template.project || ''
+  taskForm.tagsText = (template.tags || []).join(', ')
+  taskForm.subtasks = (template.subtasks || []).map((item) => ({ ...item, id: createSubtaskId(), completed: false }))
 }
 
 async function saveCurrentAsTemplate() {
@@ -321,23 +605,34 @@ async function saveCurrentAsTemplate() {
         name: name.trim(), title: taskForm.title.trim(), description: taskForm.description.trim(),
         priority: taskForm.priority, estimatedMinutes: Number(taskForm.estimatedMinutes) || 30,
         recurrenceRule: taskForm.recurrenceRule || null,
+        project: taskForm.project.trim() || null,
+        tags: parseTags(taskForm.tagsText),
+        subtasks: taskForm.subtasks,
       }),
     })
     templates.value = [...templates.value, template]
     taskForm.templateId = String(template.id)
+    persistOfflineState()
     showToast('已保存为模板')
   } catch (error) {
     formError.value = error.message
   }
 }
 
-async function deleteTemplate() {
+function deleteTemplate() {
   const template = templates.value.find((item) => item.id === Number(taskForm.templateId))
-  if (!template || !window.confirm('删除模板「' + template.name + '」？')) return
+  if (template) templateAwaitingDeletion.value = template
+}
+
+async function confirmTemplateDeletion() {
+  const template = templateAwaitingDeletion.value
+  templateAwaitingDeletion.value = null
+  if (!template) return
   try {
     await apiRequest('/api/templates/' + template.id, { method: 'DELETE' })
     templates.value = templates.value.filter((item) => item.id !== template.id)
     taskForm.templateId = ''
+    persistOfflineState()
     showToast('模板已删除')
   } catch (error) {
     formError.value = error.message
@@ -355,6 +650,7 @@ async function addQuickTask() {
   try {
     const task = await taskApi.createTask({ ...taskDraft, description: '', focusRank: null })
     tasks.value = [task, ...tasks.value]
+    persistOfflineState()
     quickCapture.value = ''
     if (task.startAt && task.reminderAt) {
       showToast('已安排 ' + formatDateTime(task.startAt) + ' 开始；到时会提醒你')
@@ -367,7 +663,15 @@ async function addQuickTask() {
     }
     if (!pushEnabled.value) pollReminders()
   } catch (error) {
-    pageError.value = error.message
+    if (isNetworkFailure(error)) {
+      const task = createLocalTask({ ...taskDraft, description: '', focusRank: null })
+      offlineMode.value = true
+      quickCapture.value = ''
+      showToast('已离线收集任务，联网后自动同步')
+      if (task.startAt && task.reminderAt) showToast('任务已离线保存，联网后会同步提醒')
+    } else {
+      pageError.value = error.message
+    }
   } finally {
     savingQuickTask.value = false
   }
@@ -392,6 +696,9 @@ async function repairLegacyQuickTasks() {
         estimatedMinutes: task.estimatedMinutes || 30,
         focusRank: task.focusRank == null ? null : task.focusRank,
         recurrenceRule: candidate.recurrenceRule || null,
+        project: task.project || null,
+        tags: task.tags || [],
+        subtasks: task.subtasks || [],
       })
     }))
     const succeeded = []
@@ -466,6 +773,9 @@ async function saveTask() {
     estimatedMinutes: Number(taskForm.estimatedMinutes) || 30,
     focusRank: taskForm.focusRank ? Number(taskForm.focusRank) : null,
     recurrenceRule: taskForm.recurrenceRule || null,
+    project: taskForm.project.trim() || null,
+    tags: parseTags(taskForm.tagsText),
+    subtasks: taskForm.subtasks,
   }
   try {
     if (editingTaskId.value) {
@@ -477,10 +787,28 @@ async function saveTask() {
       tasks.value = [created, ...tasks.value]
       showToast('任务已添加')
     }
+    persistOfflineState()
     closeTaskDialog()
     if (!pushEnabled.value) pollReminders()
   } catch (error) {
-    formError.value = error.message
+    if (!isNetworkFailure(error)) {
+      formError.value = error.message
+      return
+    }
+    offlineMode.value = true
+    if (editingTaskId.value) {
+      const existing = tasks.value.find((task) => task.id === editingTaskId.value)
+      if (existing) {
+        const updated = { ...existing, ...body }
+        tasks.value = tasks.value.map((task) => task.id === updated.id ? updated : task)
+        queueOfflineChange(updated)
+      }
+      showToast('修改已离线保存，联网后自动同步')
+    } else {
+      createLocalTask(body)
+      showToast('任务已离线保存，联网后自动同步')
+    }
+    closeTaskDialog()
   } finally {
     savingTask.value = false
   }
@@ -502,25 +830,53 @@ async function confirmTaskCompletion() {
 
 async function updateTaskCompletion(task, completed) {
   pageError.value = ''
+  const applyLocalCompletion = () => {
+    const updated = { ...task, completed, skipped: false, completedAt: completed ? now.value.toISOString() : null }
+    tasks.value = tasks.value.map((item) => item.id === task.id ? updated : item)
+    queueOfflineChange(updated, 'completion', completed)
+    offlineMode.value = true
+    persistOfflineState()
+    showToast('状态已离线保存，联网后自动同步')
+  }
+  if (offlineMode.value || !navigator.onLine) {
+    applyLocalCompletion()
+    return
+  }
   try {
     const updated = await taskApi.updateCompletion(task.id, completed)
     tasks.value = tasks.value.map((item) => item.id === task.id ? updated : item)
+    persistOfflineState()
     const taskTitle = task.title.length > 32 ? task.title.slice(0, 32) + '…' : task.title
     showToast(completed ? '「' + taskTitle + '」已完成' : '「' + taskTitle + '」已移回待办')
     if (completed && task.recurrenceRule) await loadTasks()
   } catch (error) {
-    pageError.value = error.message
+    if (isNetworkFailure(error)) applyLocalCompletion()
+    else pageError.value = error.message
   }
 }
 
 async function skipTask(task) {
   if (!task.recurrenceRule) return
+  if (offlineMode.value || !navigator.onLine) {
+    const updated = { ...task, completed: true, skipped: true, completedAt: null }
+    tasks.value = tasks.value.map((item) => item.id === task.id ? updated : item)
+    queueOfflineChange(updated, 'skip')
+    offlineMode.value = true
+    showToast('已离线跳过本次，联网后自动同步')
+    return
+  }
   try {
     await taskApi.skipTask(task.id)
     await loadTasks()
     showToast('已跳过本次，下一次已安排')
   } catch (error) {
-    pageError.value = error.message
+    if (isNetworkFailure(error)) {
+      const updated = { ...task, completed: true, skipped: true, completedAt: null }
+      tasks.value = tasks.value.map((item) => item.id === task.id ? updated : item)
+      queueOfflineChange(updated, 'skip')
+      offlineMode.value = true
+      showToast('已离线跳过本次，联网后自动同步')
+    } else pageError.value = error.message
   }
 }
 
@@ -543,6 +899,9 @@ function taskUpdateBody(task, overrides = {}) {
     estimatedMinutes: task.estimatedMinutes || 30,
     focusRank: task.focusRank == null ? null : task.focusRank,
     recurrenceRule: task.recurrenceRule || null,
+    project: task.project || null,
+    tags: task.tags || [],
+    subtasks: task.subtasks || [],
     ...overrides,
   }
 }
@@ -550,19 +909,50 @@ function taskUpdateBody(task, overrides = {}) {
 async function rescheduleTask(task, targetDate) {
   const currentDate = task.plannedDate || (task.dueAt && dateKey(task.dueAt)) || (task.startAt && dateKey(task.startAt))
   const dayDelta = currentDate ? Math.round((new Date(targetDate + 'T00:00:00') - new Date(currentDate + 'T00:00:00')) / 86400000) : 0
-  try {
-    const updated = await taskApi.updateTask(task.id, taskUpdateBody(task, {
-        plannedDate: targetDate,
-        startAt: shiftDateTime(task.startAt, dayDelta),
-        dueAt: shiftDateTime(task.dueAt, dayDelta),
-        reminderAt: shiftDateTime(task.reminderAt, dayDelta),
-        focusRank: null,
-      }))
-    tasks.value = tasks.value.map((item) => item.id === task.id ? updated : item)
-    showToast('已调整到 ' + dateLabel(targetDate))
-  } catch (error) {
-    pageError.value = error.message
+  const updated = {
+    ...task,
+    plannedDate: targetDate,
+    startAt: shiftDateTime(task.startAt, dayDelta),
+    dueAt: shiftDateTime(task.dueAt, dayDelta),
+    reminderAt: shiftDateTime(task.reminderAt, dayDelta),
+    focusRank: null,
   }
+  await persistTaskUpdate(updated, '已调整到 ' + dateLabel(targetDate))
+}
+
+function shiftDateTimeByMinutes(value, minutes) {
+  if (!value) return null
+  const date = new Date(value)
+  date.setMinutes(date.getMinutes() + minutes)
+  return localDateTime(date)
+}
+
+async function snoozeTask(task, minutes) {
+  if (!task.reminderAt) return
+  const reminderAt = new Date(now.value)
+  reminderAt.setMinutes(reminderAt.getMinutes() + minutes)
+  const boundary = task.dueAt || task.startAt
+  const shiftMinutes = boundary ? Math.max(0, Math.ceil((reminderAt - new Date(boundary)) / 60000)) : 0
+  const scheduledDate = task.plannedDate || (boundary && dateKey(boundary))
+  let plannedDate = task.plannedDate || null
+  if (scheduledDate && shiftMinutes) {
+    const shiftedDate = new Date(scheduledDate + 'T00:00:00')
+    shiftedDate.setMinutes(shiftedDate.getMinutes() + shiftMinutes)
+    plannedDate = dateKey(shiftedDate)
+  }
+  await persistTaskUpdate({
+    ...task,
+    startAt: shiftDateTimeByMinutes(task.startAt, shiftMinutes),
+    dueAt: shiftDateTimeByMinutes(task.dueAt, shiftMinutes),
+    reminderAt: localDateTime(reminderAt),
+    plannedDate,
+    focusRank: shiftMinutes ? null : task.focusRank,
+  }, '提醒已延后')
+}
+
+async function toggleSubtask(task, subtaskId) {
+  const subtasks = (task.subtasks || []).map((item) => item.id === subtaskId ? { ...item, completed: !item.completed } : item)
+  await persistTaskUpdate({ ...task, subtasks }, '子任务进度已更新')
 }
 
 function moveCarryoverToToday(task) {
@@ -585,15 +975,174 @@ async function confirmTaskDeletion() {
   if (task) await deleteTask(task)
 }
 
-async function deleteTask(task) {
+async function confirmBulkTaskDeletion() {
+  const selected = [...tasksAwaitingBulkDeletion.value]
+  tasksAwaitingBulkDeletion.value = []
+  if (!selected.length || bulkProcessing.value) return
+  bulkProcessing.value = true
+  let deletedCount = 0
+  for (const task of selected) {
+    if (await deleteTask(task, { silent: true })) deletedCount += 1
+  }
+  selectedTaskIds.value = []
+  bulkProcessing.value = false
+  showToast(deletedCount === selected.length
+    ? `已批量删除 ${deletedCount} 项任务`
+    : `已删除 ${deletedCount} 项，部分任务删除失败`)
+}
+
+async function deleteTask(task, { silent = false } = {}) {
   pageError.value = ''
+  if (offlineMode.value || !navigator.onLine) {
+    tasks.value = tasks.value.filter((item) => String(item.id) !== String(task.id))
+    queueOfflineChange(task, 'delete')
+    offlineMode.value = true
+    persistOfflineState()
+    if (!silent) showToast('已离线删除，联网后自动同步')
+    return true
+  }
   try {
     await taskApi.deleteTask(task.id)
     tasks.value = tasks.value.filter((item) => item.id !== task.id)
-    showToast('任务已删除')
+    persistOfflineState()
+    if (!silent) showToast('任务已删除')
+    return true
   } catch (error) {
+    if (isNetworkFailure(error)) {
+      tasks.value = tasks.value.filter((item) => String(item.id) !== String(task.id))
+      queueOfflineChange(task, 'delete')
+      offlineMode.value = true
+      if (!silent) showToast('已离线删除，联网后自动同步')
+      return true
+    }
     pageError.value = error.message
+    return false
   }
+}
+
+function toggleTaskSelection(taskId) {
+  const id = String(taskId)
+  selectedTaskIds.value = selectedTaskIds.value.includes(id)
+    ? selectedTaskIds.value.filter((item) => item !== id)
+    : [...selectedTaskIds.value, id]
+}
+
+function toggleSelectVisibleTasks() {
+  const visibleIds = visibleTasks.value.map((task) => String(task.id))
+  const allSelected = visibleIds.length && visibleIds.every((id) => selectedTaskIds.value.includes(id))
+  selectedTaskIds.value = allSelected
+    ? selectedTaskIds.value.filter((id) => !visibleIds.includes(id))
+    : [...new Set([...selectedTaskIds.value, ...visibleIds])]
+}
+
+async function completeSelectedTasks() {
+  const pending = selectedTasks.value.filter((task) => !task.completed)
+  if (!pending.length || bulkProcessing.value) return
+  bulkProcessing.value = true
+  for (const task of pending) await updateTaskCompletion(task, true)
+  selectedTaskIds.value = []
+  bulkProcessing.value = false
+  showToast('所选任务已批量完成')
+}
+
+async function postponeSelectedTasks() {
+  const pending = selectedTasks.value.filter((task) => !task.completed)
+  if (!pending.length || bulkProcessing.value) return
+  const tomorrow = new Date(todayKey.value + 'T00:00:00')
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  bulkProcessing.value = true
+  for (const task of pending) await rescheduleTask(task, dateKey(tomorrow))
+  selectedTaskIds.value = []
+  bulkProcessing.value = false
+  showToast('所选任务已顺延到明天')
+}
+
+async function deleteSelectedTasks() {
+  const selected = [...selectedTasks.value]
+  if (!selected.length || bulkProcessing.value) return
+  tasksAwaitingBulkDeletion.value = selected
+}
+
+function exitSelectionMode() {
+  selectedTaskIds.value = []
+  selectionMode.value = false
+}
+
+function changeCalendarWeek(offset) {
+  calendarOffsetWeeks.value += offset
+}
+
+function openCalendarTask(date) {
+  openTaskDialog(null, date)
+}
+
+function handleCalendarDrop(event, date) {
+  event.preventDefault()
+  const id = event.dataTransfer?.getData('text/task-id')
+  const task = tasks.value.find((item) => String(item.id) === id)
+  if (task) rescheduleTask(task, date)
+}
+
+function startCalendarDrag(event, taskId) {
+  event.dataTransfer?.setData('text/task-id', String(taskId))
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+}
+
+function startFocusTimer() {
+  if (focusTimerRunning.value) return
+  focusTimerRunning.value = true
+  focusTimer = setInterval(() => {
+    if (focusRemainingSeconds.value <= 1) {
+      pauseFocusTimer()
+      focusRemainingSeconds.value = 25 * 60
+      showToast('专注时段完成，休息一下吧')
+      return
+    }
+    focusRemainingSeconds.value -= 1
+  }, 1000)
+}
+
+function pauseFocusTimer() {
+  focusTimerRunning.value = false
+  clearInterval(focusTimer)
+}
+
+function resetFocusTimer() {
+  pauseFocusTimer()
+  focusRemainingSeconds.value = 25 * 60
+}
+
+function exportTaskBackup() {
+  const backup = {
+    app: '循序',
+    exportedAt: new Date().toISOString(),
+    username: signedInUsername.value,
+    tasks: tasks.value,
+    templates: templates.value,
+  }
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = '循序任务备份-' + todayKey.value + '.json'
+  link.click()
+  URL.revokeObjectURL(url)
+  showToast('任务备份已导出')
+}
+
+function handleBrowserOffline() {
+  offlineMode.value = true
+}
+
+async function handleBrowserOnline() {
+  if (!accessToken.value) return
+  offlineMode.value = false
+  if (offlineQueue.value.length) await syncOfflineQueue()
+  else await loadTasks()
+}
+
+function registerAppShell() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
 }
 
 function logout() {
@@ -636,6 +1185,8 @@ function taskCount(name) {
       || (task.startAt && new Date(task.startAt) > endOfToday(now.value))
       || (task.plannedDate && task.plannedDate > todayKey.value))).length
   if (name === 'overdue') return overdueTasks.value.length
+  if (name === 'focus') return focusTasks.value.length
+  if (name === 'calendar' || name === 'review') return 0
   return completedTasks.value.length
 }
 
@@ -645,12 +1196,17 @@ function handleShortcut(event) {
       taskAwaitingCompletion.value = null
     } else if (taskAwaitingDeletion.value) {
       taskAwaitingDeletion.value = null
+    } else if (tasksAwaitingBulkDeletion.value.length) {
+      tasksAwaitingBulkDeletion.value = []
+    } else if (templateAwaitingDeletion.value) {
+      templateAwaitingDeletion.value = null
     } else if (taskDialogOpen.value) {
       closeTaskDialog()
     }
     return
   }
-  if (taskAwaitingCompletion.value || taskAwaitingDeletion.value) return
+  if (taskAwaitingCompletion.value || taskAwaitingDeletion.value
+    || tasksAwaitingBulkDeletion.value.length || templateAwaitingDeletion.value) return
   const target = event.target
   if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return
   if (event.key.toLocaleLowerCase() === 'n' && !taskDialogOpen.value) {
@@ -665,9 +1221,14 @@ function handleShortcut(event) {
 onMounted(async () => {
   now.value = new Date()
   window.addEventListener('keydown', handleShortcut)
+  window.addEventListener('online', handleBrowserOnline)
+  window.addEventListener('offline', handleBrowserOffline)
+  registerAppShell()
   if (accessToken.value) {
+    restoreOfflineState()
     await loadTasks()
     await loadAuxiliaryData()
+    await syncOfflineQueue()
     await restorePushState()
     startReminderPolling()
   }
@@ -676,8 +1237,11 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleShortcut)
+  window.removeEventListener('online', handleBrowserOnline)
+  window.removeEventListener('offline', handleBrowserOffline)
   stopReminderPolling()
   clearInterval(clockTimer)
+  clearInterval(focusTimer)
   clearTimeout(toastTimer)
 })
 </script>
@@ -736,12 +1300,21 @@ onUnmounted(() => {
         <button :class="{ active: filter === 'completed' }" type="button" @click="filter = 'completed'">
           <span class="nav-symbol">✓</span><span>已完成</span><span class="nav-count">{{ taskCount('completed') }}</span>
         </button>
+        <button :class="{ active: filter === 'focus' }" type="button" @click="filter = 'focus'">
+          <span class="nav-symbol">◉</span><span>专注模式</span><span class="nav-count">{{ taskCount('focus') }}</span>
+        </button>
+        <button :class="{ active: filter === 'calendar' }" type="button" @click="filter = 'calendar'">
+          <span class="nav-symbol">▦</span><span>周历</span>
+        </button>
         <button :class="{ active: filter === 'review' }" type="button" @click="filter = 'review'">
           <span class="nav-symbol">▥</span><span>每周回顾</span>
         </button>
       </nav>
 
       <div class="sidebar-bottom">
+        <div v-if="offlineMode || offlineQueueCount" class="offline-status" :class="{ syncing: !offlineMode && offlineQueueCount }">
+          <span class="offline-dot"></span>{{ offlineMode ? '离线使用中' : '待同步 ' + offlineQueueCount + ' 项' }}
+        </div>
         <button class="reminder-toggle" type="button" @click="pushEnabled ? disableNotifications() : enableNotifications()">
           <span class="bell-icon" aria-hidden="true">♧</span>
           <span>{{ pushEnabled ? '关闭后台提醒' : backgroundPushAvailable ? '开启后台提醒' : reminderPermission === 'granted' ? '仅应用打开时提醒' : '开启桌面提醒' }}</span>
@@ -788,6 +1361,12 @@ onUnmounted(() => {
         <LegacyScheduleRepair :items="legacyScheduleCandidates" :loading="repairingLegacyTasks" @repair="repairLegacyQuickTasks" />
         <QuickCapture v-model="quickCapture" :disabled="savingQuickTask" @submit="addQuickTask" />
 
+        <section v-if="filter === 'focus'" class="focus-panel">
+          <div class="focus-copy"><span class="date-overline">FOCUS SESSION</span><h2>把注意力留给最重要的事</h2><p>从今天的安排中选出前三项，按优先级推进。</p></div>
+          <div class="focus-timer"><strong>{{ focusClockLabel }}</strong><div><button class="primary-button" type="button" @click="focusTimerRunning ? pauseFocusTimer() : startFocusTimer()">{{ focusTimerRunning ? '暂停' : '开始专注' }}</button><button class="secondary-button" type="button" @click="resetFocusTimer">重置</button></div></div>
+          <p v-if="!focusTasks.length" class="focus-empty">今天还没有安排任务。添加任务并设置计划日期，即可开始专注。</p>
+        </section>
+
         <section v-if="filter === 'review'" class="review-section">
           <div class="review-heading">
             <div><p class="date-overline">WEEKLY RESET</p><h2>这一周，稳步向前</h2><p>从本周做过的事开始，给未完成的安排一个新的位置。</p></div>
@@ -813,19 +1392,56 @@ onUnmounted(() => {
           </div>
         </section>
 
+        <section v-else-if="filter === 'calendar'" class="calendar-section">
+          <header class="calendar-toolbar">
+            <div><p class="date-overline">WEEK PLAN</p><h2>一周安排</h2></div>
+            <div class="calendar-week-controls">
+              <button class="secondary-button" type="button" aria-label="上一周" @click="changeCalendarWeek(-1)">‹</button>
+              <span>{{ dateLabel(calendarDays[0].key) }} — {{ dateLabel(calendarDays[6].key) }}</span>
+              <button class="secondary-button" type="button" aria-label="下一周" @click="changeCalendarWeek(1)">›</button>
+              <button class="secondary-button" type="button" @click="calendarOffsetWeeks = 0">本周</button>
+            </div>
+          </header>
+          <div class="calendar-grid">
+            <section v-for="day in calendarDays" :key="day.key" class="calendar-day" :class="{ today: day.isToday }" @dragover.prevent @drop="handleCalendarDrop($event, day.key)">
+              <header><div><span>{{ day.weekday }}</span><strong>{{ day.label }}</strong></div><button class="calendar-add" type="button" :aria-label="'在' + day.label + '添加任务'" @click="openCalendarTask(day.key)">＋</button></header>
+              <div class="calendar-day-tasks">
+                <button v-for="task in day.tasks" :key="task.id" class="calendar-task" :class="{ completed: task.completed }" :draggable="!task.completed" type="button" @dragstart="startCalendarDrag($event, task.id)" @click="openTaskDialog(task)">{{ task.title }}</button>
+                <p v-if="!day.tasks.length" class="calendar-empty">暂无安排</p>
+              </div>
+            </section>
+          </div>
+          <p class="calendar-hint">拖动任务到其他日期可调整计划。</p>
+        </section>
+
         <section v-else class="task-section">
           <div class="list-toolbar">
-            <h2>任务列表 <span class="list-count">{{ visibleTasks.length }}</span></h2>
-            <label class="search-box">
-              <span class="search-icon" aria-hidden="true">⌕</span>
-              <input ref="searchInput" v-model="searchQuery" type="search" placeholder="搜索任务" aria-label="搜索任务" />
-              <kbd aria-hidden="true">/</kbd>
-            </label>
+          <div class="list-heading"><button v-if="!selectionMode" class="select-visible" type="button" :disabled="!visibleTasks.length" title="进入批量选择模式" @click="selectionMode = true">批量选择</button><button v-else class="select-visible" type="button" :disabled="!visibleTasks.length" @click="toggleSelectVisibleTasks">{{ visibleTasks.length && visibleTasks.every((task) => selectedTaskIds.includes(String(task.id))) ? '取消全选' : '全选当前列表' }}</button><h2>任务列表 <span class="list-count">{{ visibleTasks.length }}</span></h2></div>
+            <div class="list-tools">
+              <select v-if="projectOptions.length" v-model="activeProject" class="filter-select" aria-label="按项目筛选" @change="activeFilterPresetId = ''"><option value="">全部项目</option><option v-for="project in projectOptions" :key="project" :value="project">{{ project }}</option></select>
+              <select v-if="tagOptions.length" v-model="activeTag" class="filter-select" aria-label="按标签筛选" @change="activeFilterPresetId = ''"><option value="">全部标签</option><option v-for="tag in tagOptions" :key="tag" :value="tag">{{ tag }}</option></select>
+              <select v-if="savedFilters.length" v-model="activeFilterPresetId" class="filter-select saved-filter-select" aria-label="常用筛选" @change="applySavedFilter"><option value="">常用筛选</option><option v-for="preset in savedFilters" :key="preset.id" :value="preset.id">{{ preset.name }}</option></select>
+              <button v-if="activeTag || activeProject" class="secondary-button export-button" type="button" @click="saveCurrentFilter">保存筛选</button>
+              <label class="search-box">
+                <span class="search-icon" aria-hidden="true">⌕</span>
+                <input ref="searchInput" v-model="searchQuery" type="search" placeholder="搜索任务" aria-label="搜索任务" />
+                <kbd aria-hidden="true">/</kbd>
+              </label>
+              <button class="secondary-button export-button" type="button" @click="exportTaskBackup">导出备份</button>
+            </div>
+          </div>
+
+          <div v-if="selectionMode" class="bulk-toolbar">
+            <span>{{ selectedTaskIds.length ? `已选择 ${selectedTaskIds.length} 项` : '点击任务左侧方框进行选择' }}</span>
+            <button type="button" :disabled="!selectedTaskIds.length || bulkProcessing" @click="completeSelectedTasks">批量完成</button>
+            <button type="button" :disabled="!selectedTaskIds.length || bulkProcessing" @click="postponeSelectedTasks">延期到明天</button>
+            <button type="button" :disabled="!selectedTaskIds.length || bulkProcessing" class="bulk-delete" @click="deleteSelectedTasks">批量删除</button>
+            <button type="button" class="bulk-clear" @click="exitSelectionMode">退出选择</button>
           </div>
 
           <p v-if="pageError" class="error-message page-error" role="alert">{{ pageError }}</p>
           <TransitionGroup name="task-list" tag="div" class="task-list">
-            <TaskCard v-for="task in visibleTasks" :key="task.id" :task="task" :now="now" @toggle="toggleTask" @skip="skipTask" @edit="openTaskDialog" @delete="requestTaskDeletion" />
+            <TaskCard v-for="task in visibleTasks" :key="task.id" :task="task" :now="now" :selected="selectedTaskIds.includes(String(task.id))" :selection-mode="selectionMode" @toggle="toggleTask" @skip="skipTask" @edit="openTaskDialog" @delete="requestTaskDeletion" @snooze="snoozeTask" @toggle-subtask="toggleSubtask" @select="toggleTaskSelection" />
             <div v-if="!visibleTasks.length" key="empty-state" class="empty-state">
               <div class="empty-orbit"><span>✓</span></div>
               <h3>{{ searchQuery ? '没有找到匹配的任务' : filter === 'today' ? '今天还没有安排' : filter === 'overdue' ? '没有逾期任务' : filter === 'completed' ? '完成的任务会出现在这里' : '一切都已安排妥当' }}</h3>
@@ -852,6 +1468,19 @@ onUnmounted(() => {
       action="delete"
       @cancel="taskAwaitingDeletion = null"
       @confirm="confirmTaskDeletion"
+    />
+    <TaskActionConfirmationDialog
+      :tasks="tasksAwaitingBulkDeletion"
+      action="delete"
+      @cancel="tasksAwaitingBulkDeletion = []"
+      @confirm="confirmBulkTaskDeletion"
+    />
+    <TaskActionConfirmationDialog
+      :task="templateAwaitingDeletion ? { title: templateAwaitingDeletion.name } : null"
+      delete-subject="模板"
+      action="delete"
+      @cancel="templateAwaitingDeletion = null"
+      @confirm="confirmTemplateDeletion"
     />
 
     <TaskEditorDialog :open="taskDialogOpen" :form="taskForm" :templates="templates" :editing-task-id="editingTaskId" :saving="savingTask" :error="formError"

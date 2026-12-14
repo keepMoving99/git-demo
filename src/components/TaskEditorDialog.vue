@@ -1,5 +1,7 @@
 <script setup>
-defineProps({
+import { ref, toRefs } from 'vue'
+
+const props = defineProps({
   open: { type: Boolean, default: false },
   form: { type: Object, required: true },
   templates: { type: Array, default: () => [] },
@@ -7,11 +9,28 @@ defineProps({
   saving: { type: Boolean, default: false },
   error: { type: String, default: '' },
 })
+const { open, form, templates, editingTaskId, saving, error } = toRefs(props)
 
 const emit = defineEmits([
   'close', 'submit', 'apply-template', 'delete-template', 'save-template',
   'change-focus-rank', 'change-reminder',
 ])
+const subtaskDraft = ref('')
+
+function createSubtaskId() {
+  return globalThis.crypto?.randomUUID?.() || 'subtask-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)
+}
+
+function addSubtask() {
+  const title = subtaskDraft.value.trim()
+  if (!title || form.value.subtasks.length >= 40) return
+  form.value.subtasks.push({ id: createSubtaskId(), title, completed: false })
+  subtaskDraft.value = ''
+}
+
+function removeSubtask(id) {
+  form.value.subtasks = form.value.subtasks.filter((item) => item.id !== id)
+}
 
 function handleTemplateChange() {
   emit('apply-template')
@@ -48,6 +67,25 @@ function handleFocusChange(event) {
         <input id="task-title" v-model="form.title" maxlength="255" placeholder="例如：完成周报初稿" autofocus required />
         <label for="task-description">备注 <span class="optional-label">选填</span></label>
         <textarea id="task-description" v-model="form.description" maxlength="1000" rows="3" placeholder="补充一点细节，帮助自己快速进入状态"></textarea>
+
+        <div class="form-grid project-tag-grid">
+          <div class="form-field"><label for="task-project">项目</label><input id="task-project" v-model="form.project" maxlength="100" placeholder="例如：产品改版" /></div>
+          <div class="form-field"><label for="task-tags">标签</label><input id="task-tags" v-model="form.tagsText" maxlength="360" placeholder="用逗号分隔，如：工作, 学习" /></div>
+        </div>
+
+        <div class="form-field checklist-editor">
+          <label for="task-subtask">子任务清单 <span class="optional-label">{{ form.subtasks.length }} / 40</span></label>
+          <div class="checklist-input-row">
+            <input id="task-subtask" v-model="subtaskDraft" maxlength="200" placeholder="添加一个步骤" @keydown.enter.prevent="addSubtask" />
+            <button class="secondary-button" type="button" :disabled="!subtaskDraft.trim() || form.subtasks.length >= 40" @click="addSubtask">添加</button>
+          </div>
+          <ul v-if="form.subtasks.length" class="editor-subtask-list">
+            <li v-for="item in form.subtasks" :key="item.id">
+              <label><input v-model="item.completed" type="checkbox" /><span :class="{ done: item.completed }">{{ item.title }}</span></label>
+              <button class="text-button" type="button" aria-label="删除子任务" @click="removeSubtask(item.id)">删除</button>
+            </li>
+          </ul>
+        </div>
 
         <div class="form-grid">
           <div class="form-field"><label for="task-start">开始时间 <span class="optional-label">选填</span></label><input id="task-start" v-model="form.startAt" type="datetime-local" /></div>

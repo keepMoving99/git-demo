@@ -3,19 +3,30 @@ import { computed } from 'vue'
 
 const props = defineProps({
   task: { type: Object, default: null },
+  tasks: { type: Array, default: () => [] },
+  deleteSubject: { type: String, default: '任务' },
   action: { type: String, default: 'complete', validator: (value) => ['complete', 'delete'].includes(value) },
 })
 
 const emit = defineEmits(['cancel', 'confirm'])
 const isDelete = computed(() => props.action === 'delete')
+const isBulkDelete = computed(() => isDelete.value && props.tasks.length > 0)
 const copy = computed(() => isDelete.value
-  ? {
-      kicker: 'DELETE CONFIRMATION',
-      title: '确定删除这项任务吗？',
-      description: '删除后，这项任务会从列表中永久移除，无法从「已完成」中找回。',
-      taskLabel: '即将删除',
+  ? isBulkDelete.value ? {
+      kicker: 'BULK DELETE CONFIRMATION',
+      title: `确定删除选中的 ${props.tasks.length} 项任务吗？`,
+      description: '这些任务删除后将无法恢复，请确认后继续。',
       icon: '!',
-      confirmLabel: '删除任务',
+      confirmLabel: `删除 ${props.tasks.length} 项任务`,
+    } : {
+      kicker: 'DELETE CONFIRMATION',
+      title: props.deleteSubject === '模板' ? '确定删除这个模板吗？' : '确定删除这项任务吗？',
+      description: props.deleteSubject === '模板'
+        ? '删除后无法恢复；已经用这个模板创建的任务不会受到影响。'
+        : '删除后，这项任务会从列表中永久移除，无法从「已完成」中找回。',
+      taskLabel: '即将删除的' + props.deleteSubject,
+      icon: '!',
+      confirmLabel: '删除' + props.deleteSubject,
       recurrenceNote: '只会删除当前这一项，重复安排中的其他任务会保留。',
     }
   : {
@@ -30,7 +41,7 @@ const copy = computed(() => isDelete.value
 </script>
 
 <template>
-  <div v-if="task" class="modal-backdrop" @click.self="emit('cancel')">
+  <div v-if="task || tasks.length" class="modal-backdrop" @click.self="emit('cancel')">
     <section
       class="task-dialog action-confirm-dialog"
       :class="{ 'is-delete': isDelete }"
@@ -49,12 +60,19 @@ const copy = computed(() => isDelete.value
         <h2 :id="isDelete ? 'delete-confirmation-title' : 'complete-confirmation-title'">{{ copy.title }}</h2>
         <p :id="isDelete ? 'delete-confirmation-description' : 'complete-confirmation-description'">{{ copy.description }}</p>
 
-        <div class="confirmation-task">
+        <div v-if="isBulkDelete" class="confirmation-task bulk-confirmation-task">
+          <span>即将删除 {{ tasks.length }} 项任务</span>
+          <ul>
+            <li v-for="item in tasks.slice(0, 4)" :key="item.id">{{ item.title }}</li>
+            <li v-if="tasks.length > 4" class="more-tasks">以及另外 {{ tasks.length - 4 }} 项</li>
+          </ul>
+        </div>
+        <div v-else-if="task" class="confirmation-task">
           <span>{{ copy.taskLabel }}</span>
           <strong>{{ task.title }}</strong>
         </div>
 
-        <p v-if="task.recurrenceRule" class="confirmation-note">{{ copy.recurrenceNote }}</p>
+        <p v-if="!isBulkDelete && task?.recurrenceRule" class="confirmation-note">{{ copy.recurrenceNote }}</p>
 
         <footer class="confirmation-actions">
           <button class="secondary-button" type="button" autofocus @click="emit('cancel')">再想想</button>
@@ -157,6 +175,26 @@ const copy = computed(() => isDelete.value
   color: #35463a;
   font-size: 14px;
   font-weight: 600;
+}
+
+.bulk-confirmation-task ul {
+  display: grid;
+  width: 100%;
+  gap: 5px;
+  margin: 3px 0 0;
+  padding-left: 18px;
+  color: #59675e;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.bulk-confirmation-task li {
+  overflow-wrap: anywhere;
+}
+
+.bulk-confirmation-task .more-tasks {
+  color: #8a948d;
+  list-style: none;
 }
 
 .confirmation-content > .confirmation-note {
