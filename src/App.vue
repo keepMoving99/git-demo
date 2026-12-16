@@ -8,6 +8,8 @@ import TaskCard from './components/TaskCard.vue'
 import TaskActionConfirmationDialog from './components/TaskActionConfirmationDialog.vue'
 import TaskEditorDialog from './components/TaskEditorDialog.vue'
 import TaskAnalytics from './components/TaskAnalytics.vue'
+import ShortVideoStudio from './components/ShortVideoStudio.vue'
+import LeisureGameCenter from './components/LeisureGameCenter.vue'
 import WorkspaceHero from './components/WorkspaceHero.vue'
 import { useReminderNotifications } from './composables/useReminderNotifications.js'
 import { parseQuickCapture } from './utils/quickCaptureParser.js'
@@ -190,6 +192,8 @@ const currentTitle = computed(() => ({
   focus: '专注模式',
   review: '每周回顾',
   analytics: '任务分析',
+  videos: '短视频',
+  games: '休闲娱乐',
 }[filter.value]))
 const visibleTasks = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase()
@@ -204,7 +208,7 @@ const visibleTasks = computed(() => {
     if (filter.value === 'overdue' && (!task.dueAt || new Date(task.dueAt) >= now.value || task.completed)) return false
     if (filter.value === 'completed' && !task.completed) return false
     if (filter.value === 'focus' && !focusTasks.value.some((focusTask) => focusTask.id === task.id)) return false
-    if (filter.value === 'calendar' || filter.value === 'review') return false
+    if (['calendar', 'review', 'analytics', 'videos', 'games'].includes(filter.value)) return false
     if (activeTag.value && !(task.tags || []).includes(activeTag.value)) return false
     if (activeProject.value && task.project !== activeProject.value) return false
     const searchableText = [task.title, task.description, task.project, ...(task.tags || []), ...(task.subtasks || []).map((item) => item.title)].join(' ')
@@ -1268,6 +1272,7 @@ function handleShortcut(event) {
     }
     return
   }
+  if (['videos', 'games'].includes(filter.value)) return
   if (taskAwaitingCompletion.value || taskAwaitingDeletion.value
     || tasksAwaitingBulkDeletion.value.length || templateAwaitingDeletion.value) return
   const target = event.target
@@ -1375,6 +1380,12 @@ onUnmounted(() => {
         <button :class="{ active: filter === 'analytics' }" type="button" @click="filter = 'analytics'">
           <span class="nav-symbol">▤</span><span>任务分析</span>
         </button>
+        <button :class="{ active: filter === 'videos' }" type="button" @click="filter = 'videos'">
+          <span class="nav-symbol" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" stroke-width="1.6" /><path d="m10 8 6 4-6 4V8Z" fill="currentColor" /></svg></span><span>短视频</span>
+        </button>
+        <button :class="{ active: filter === 'games' }" type="button" @click="filter = 'games'">
+          <span class="nav-symbol" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M8 7h8a6 6 0 0 1 5.7 7.9l-.6 1.9a2.4 2.4 0 0 1-4 1l-1.4-1.5a2 2 0 0 0-1.4-.6h-4.6a2 2 0 0 0-1.4.6l-1.4 1.5a2.4 2.4 0 0 1-4-1l-.6-1.9A6 6 0 0 1 8 7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M7 10v4m-2-2h4m7-1h.01M18 14h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span>休闲游戏</span>
+        </button>
       </nav>
 
       <div class="sidebar-bottom">
@@ -1427,6 +1438,9 @@ onUnmounted(() => {
 
     <section class="main-area">
       <div class="page-content">
+        <ShortVideoStudio v-if="filter === 'videos'" />
+        <LeisureGameCenter v-else-if="filter === 'games'" />
+        <template v-else>
         <WorkspaceHero :title="currentTitle" :date="formatLongDate(now)" @add="openTaskDialog()" />
 
         <section class="overview-grid" aria-label="任务概览">
@@ -1549,6 +1563,7 @@ onUnmounted(() => {
             </div>
           </TransitionGroup>
         </section>
+        </template>
       </div>
     </section>
 
