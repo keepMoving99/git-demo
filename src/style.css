@@ -268,6 +268,11 @@ kbd { padding: 3px 6px; border: 1px solid #e6e9e5; border-radius: 5px; backgroun
   -webkit-box-shadow: 0 0 0 1000px #fff inset, 0 0 0 3px rgb(87 145 113 / 10%);
 }
 .auth-form input::placeholder { color: #68786e; }
+.auth-password { position: relative; min-width: 0; }
+.auth-password input { width: 100%; padding-right: 44px; }
+.auth-password input::-ms-reveal { display: none; }
+.auth-password button { position: absolute; inset: 3px 3px 3px auto; display: grid; width: 36px; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: #68786e; }
+.auth-password button:hover, .auth-password button:focus-visible { background: var(--green-soft); color: var(--green); }
 .full-width { width: 100%; margin-top: 10px; }
 
 @media (max-width: 1050px) {

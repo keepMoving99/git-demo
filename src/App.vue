@@ -30,6 +30,7 @@ import {
 
 const username = ref('')
 const password = ref('')
+const passwordVisible = ref(false)
 const isRegisterMode = ref(false)
 const accessToken = ref(sessionStorage.getItem('task-token') || '')
 const signedInUsername = ref(sessionStorage.getItem('task-username') || '')
@@ -336,6 +337,7 @@ async function submitAuth() {
     sessionStorage.setItem('task-username', result.username)
     restoreOfflineState()
     password.value = ''
+    passwordVisible.value = false
     await loadTasks()
     await loadAuxiliaryData()
     await syncOfflineQueue()
@@ -1327,14 +1329,24 @@ onUnmounted(() => {
         <p>{{ isRegisterMode ? '用一个账号，收好每天要做的事。' : '登录后继续安排你的任务。' }}</p>
       </div>
       <div class="auth-switch" role="tablist" aria-label="登录或注册">
-        <button type="button" :class="{ selected: !isRegisterMode }" @click="isRegisterMode = false; authError = ''">登录</button>
-        <button type="button" :class="{ selected: isRegisterMode }" @click="isRegisterMode = true; authError = ''">注册</button>
+        <button type="button" :class="{ selected: !isRegisterMode }" @click="isRegisterMode = false; passwordVisible = false; authError = ''">登录</button>
+        <button type="button" :class="{ selected: isRegisterMode }" @click="isRegisterMode = true; passwordVisible = false; authError = ''">注册</button>
       </div>
       <form class="auth-form" @submit.prevent="submitAuth">
         <label for="username">用户名</label>
         <input id="username" v-model.trim="username" autocomplete="username" minlength="3" maxlength="32" pattern="[A-Za-z0-9_.-]{3,32}" placeholder="输入用户名" required />
         <label for="password">密码</label>
-        <input id="password" v-model="password" type="password" :autocomplete="isRegisterMode ? 'new-password' : 'current-password'" minlength="8" maxlength="72" placeholder="至少 8 位" required />
+        <div class="auth-password">
+          <input id="password" v-model="password" :type="passwordVisible ? 'text' : 'password'" :autocomplete="isRegisterMode ? 'new-password' : 'current-password'" minlength="8" maxlength="72" placeholder="至少 8 位" required />
+          <button type="button" :aria-label="passwordVisible ? '隐藏密码' : '显示密码'" aria-controls="password"
+            @mousedown.prevent @click="passwordVisible = !passwordVisible">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+              <circle cx="12" cy="12" r="3" />
+              <path v-if="passwordVisible" d="M3 3l18 18" />
+            </svg>
+          </button>
+        </div>
         <p v-if="authError" class="error-message" role="alert">{{ authError }}</p>
         <button class="primary-button full-width" type="submit" :disabled="loading">{{ loading ? '请稍候…' : isRegisterMode ? '创建账号' : '登录' }}</button>
       </form>
@@ -1429,7 +1441,7 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
-        <DesktopBall :tasks="tasks" :account="signedInUsername" />
+        <DesktopBall :has-tasks="openTasks.length > 0" :account="signedInUsername" />
         <div class="account-row">
           <span class="avatar">{{ initials(signedInUsername) }}</span>
           <div class="account-name"><strong>{{ signedInUsername }}</strong><small>个人空间</small></div>

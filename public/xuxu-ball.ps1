@@ -9,12 +9,19 @@ if (-not $created) {
 }
 
 try {
-    $path = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'xuxu-ball.json'
-    if (-not [IO.File]::Exists($path)) {
-        [IO.File]::WriteAllText($path, '{"format":"xuxu-ball-v1","events":[]}')
+    Add-Type -AssemblyName System.Net.Http
+    $server = if ($PSCommandPath -match 'xuxu-ball-local( \(\d+\))?\.ps1$') {
+        'http://localhost:8080'
+    } else {
+        'https://tasks.keepmoving88.asia'
     }
-    $initial = [IO.File]::ReadAllText($path) | ConvertFrom-Json
-    if ($initial.format -ne 'xuxu-ball-v1') { throw '桌面已有同名文件，请先移走原来的 xuxu-ball.json。' }
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $http = [Net.Http.HttpClient]::new($handler)
+    $http.Timeout = [TimeSpan]::FromSeconds(8)
+    $loginMessage = "请使用循序账号登录 $server 。退出悬浮球后不保留密码。"
+    $login = Get-Credential -Message $loginMessage
+    if (-not $login) { return }
 
     [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -46,43 +53,123 @@ try {
     $window.Left = $area.Right - 90
     $window.Top = $area.Top + $area.Height * 0.42
     $state = @{
-        stamp = -1
+        login = $login
+        request = $null
+        signingIn = $true
+        nextSync = 0
+        total = 0
+        status = '连接中'
         events = @()
         acknowledged = @{}
         active = @()
         preview = $false
-        away = $false
         alert = $false
-        invalid = $false
         since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     }
     $menu = New-Object Windows.Controls.ContextMenu
+    $refresh = New-Object Windows.Controls.MenuItem
+    $refresh.Header = '立即同步'
+    $refresh.Add_Click({ $state.nextSync = 0; Update-ReminderBall })
+    $retry = New-Object Windows.Controls.MenuItem
+    $retry.Header = '重新登录'
+    $retry.Add_Click({
+        $credential = Get-Credential -Message $loginMessage
+        if ($credential) {
+            $state.login = $credential
+            $state.signingIn = $true
+            $state.status = '连接中'
+            $state.nextSync = 0
+            $state.total = 0
+            $state.events = @()
+            $state.acknowledged = @{}
+            $state.since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $http.DefaultRequestHeaders.Authorization = $null
+            Update-ReminderBall
+        }
+    })
     $preview = New-Object Windows.Controls.MenuItem
     $preview.Header = '试播提醒'
     $preview.Add_Click({ $state.preview = $true; Update-ReminderBall })
     $quit = New-Object Windows.Controls.MenuItem
     $quit.Header = '退出悬浮球'
     $quit.Add_Click({ $window.Close() })
+    $menu.Items.Add($refresh) | Out-Null
+    $menu.Items.Add($retry) | Out-Null
     $menu.Items.Add($preview) | Out-Null
     $menu.Items.Add($quit) | Out-Null
     $ball.ContextMenu = $menu
 
-    function Update-ReminderBall {
-        $stamp = [IO.File]::GetLastWriteTimeUtc($path).Ticks
-        if ($stamp -ne $state.stamp) {
-            try {
-                $data = [IO.File]::ReadAllText($path) | ConvertFrom-Json
-                if ($data.format -ne 'xuxu-ball-v1') { throw '文件格式不正确' }
-                $state.events = @($data.events | Where-Object { $_.at -ge $state.since - 1000 } | Sort-Object at)
-                $state.stamp = $stamp
-                $state.away = [bool]$data.away
-                $state.invalid = $false
-            } catch {
-                # 浏览器替换文件时可能短暂不可读，保留上一次日程并在下一轮重试。
-                $state.invalid = $true
+    # 网络请求异步执行，断网时本地计时和桌面交互仍然继续。
+    function Sync-DesktopTasks([long]$now) {
+        if ($state.request -and -not $state.request.IsCompleted) { return }
+        $response = $null
+        try {
+            if ($state.request) {
+                $request = $state.request
+                $state.request = $null
+                $retry.IsEnabled = $true
+                $response = $request.GetAwaiter().GetResult()
+                if (-not $state.signingIn -and [int]$response.StatusCode -in 401,403) {
+                    $http.DefaultRequestHeaders.Authorization = $null
+                    $state.signingIn = $true
+                    $state.nextSync = 0
+                } elseif ($state.signingIn -and [int]$response.StatusCode -in 400,401,403) {
+                    $state.status = '请登录'
+                    $state.nextSync = [long]::MaxValue
+                    return
+                } else {
+                    $null = $response.EnsureSuccessStatusCode()
+                    $raw = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                    $data = ConvertFrom-Json -InputObject $raw
+                    if ($state.signingIn) {
+                        if (-not $data.accessToken) { throw '登录响应异常' }
+                        $http.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $data.accessToken)
+                        $state.signingIn = $false
+                        $state.nextSync = 0
+                    } else {
+                        if (-not $raw.TrimStart().StartsWith('[')) { throw '任务响应异常' }
+                        $tasks = @($data | Where-Object { $_ -and -not $_.completed -and -not $_.skipped })
+                        $events = foreach ($task in $tasks) {
+                            if (-not $task.reminderAt) { continue }
+                            $date = if ($task.reminderAt -is [datetime]) {
+                                [DateTimeOffset]$task.reminderAt
+                            } else {
+                                [DateTimeOffset]::Parse($task.reminderAt, [Globalization.CultureInfo]::InvariantCulture)
+                            }
+                            $at = $date.ToUnixTimeMilliseconds()
+                            if ($at -ge $state.since - 1000) {
+                                [pscustomobject]@{ id = $task.id; title = $task.title; at = $at }
+                            }
+                        }
+                        $state.events = @($events | Sort-Object at)
+                        $state.total = $tasks.Count
+                        $state.status = '待办'
+                    }
+                }
             }
+            if ($now -lt $state.nextSync) { return }
+            $state.nextSync = $now + 10000
+            if ($state.signingIn) {
+                $credential = $state.login.GetNetworkCredential()
+                $body = @{ username = $credential.UserName; password = $credential.Password } | ConvertTo-Json -Compress
+                $content = [Net.Http.StringContent]::new($body, [Text.Encoding]::UTF8, 'application/json')
+                $state.request = $http.PostAsync("$server/api/auth/login", $content)
+            } else {
+                $state.request = $http.GetAsync("$server/api/tasks")
+            }
+            $retry.IsEnabled = $false
+        } catch {
+            $state.status = '重试中'
+            $state.nextSync = $now + 10000
+            $retry.IsEnabled = $true
+        } finally {
+            if ($response) { $response.Dispose() }
         }
+    }
+
+    function Update-ReminderBall {
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        Sync-DesktopTasks $now
         $state.active = @($state.events | Where-Object {
             $_.at -le $now -and -not $state.acknowledged.ContainsKey("$($_.id)/$($_.at)")
         })
@@ -126,15 +213,18 @@ try {
             if ($state.preview) { $names += '悬浮球试播' }
             $state.message = $names -join [Environment]::NewLine
         } else {
-            $counter.Text = [string]$upcoming.Count
-            $caption.Text = if ($state.invalid) { '文件异常' } elseif ($state.away) { '守候中' } else { '待提醒' }
-            $state.message = '请在网页的“桌面悬浮球”中关联桌面上的 xuxu-ball.json，并为任务设置提醒时间。'
+            $counter.Text = [string]$state.total
+            $caption.Text = $state.status
+            $state.message = "$($state.login.UserName) · $($state.total) 项待办，暂无即将到来的提醒。"
             if ($upcoming.Count) {
                 $next = [DateTimeOffset]::FromUnixTimeMilliseconds($upcoming[0].at).ToLocalTime()
                 $state.message = '下一项 ' + $next.ToString('MM月dd日 HH:mm') + '  ' + $upcoming[0].title
             }
+            if ($state.status -eq '请登录') { $state.message = '登录失败，请右键选择“重新登录”，检查循序账号和密码。' }
+            if ($state.status -eq '重试中') { $state.message = '同步失败，将在 10 秒后重试。已同步的提醒仍会生效。' }
+            if ($state.status -eq '连接中') { $state.message = '正在连接 ' + $server }
         }
-        $expanded = $alert -or $state.away -or $state.invalid
+        $expanded = $alert -or $state.status -ne '待办'
         $window.Opacity = if ($expanded) { 1 } else { .84 }
         $ball.Width = if ($expanded) { 60 } else { 48 }
         $ball.Height = $ball.Width
@@ -166,5 +256,6 @@ try {
     [Windows.MessageBox]::Show($_.Exception.Message, '循序 · 悬浮球启动失败') | Out-Null
 } finally {
     if ($timer) { $timer.Stop() }
+    if ($http) { $http.Dispose() }
     $instance.Dispose()
 }
