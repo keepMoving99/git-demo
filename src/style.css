@@ -35,6 +35,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   min-height: 100vh;
   background: radial-gradient(ellipse at 88% 0%, #e6efe5, transparent 48%), #f3f5f0;
 }
+@media (min-width: 721px) {
+  .sidebar { overflow-y: auto; scrollbar-width: thin; }
+}
 .sidebar {
   position: fixed;
   inset: 0 auto 0 0;

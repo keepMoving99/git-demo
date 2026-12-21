@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createApiRequest } from './api/request.js'
 import { createTaskApi } from './api/tasks.js'
 import QuickCapture from './components/QuickCapture.vue'
+import DesktopBall from './components/DesktopBall.vue'
 import LegacyScheduleRepair from './components/LegacyScheduleRepair.vue'
 import TaskCard from './components/TaskCard.vue'
 import TaskActionConfirmationDialog from './components/TaskActionConfirmationDialog.vue'
@@ -1428,6 +1429,7 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+        <DesktopBall :tasks="tasks" :account="signedInUsername" />
         <div class="account-row">
           <span class="avatar">{{ initials(signedInUsername) }}</span>
           <div class="account-name"><strong>{{ signedInUsername }}</strong><small>个人空间</small></div>
