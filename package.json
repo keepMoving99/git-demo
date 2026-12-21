@@ -3,16 +3,64 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "electron:dev": "npm run build && electron .",
+    "electron:start": "electron .",
+    "electron:pack": "electron-builder --dir",
+    "electron:dist": "npm run build && electron-builder",
+    "gen:icon": "node scripts/gen-icon.mjs"
   },
   "dependencies": {
     "vue": "3.5.47"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.1.1",
+    "electron": "36.4.0",
+    "electron-builder": "25.1.8",
     "vite": "7.3.1"
+  },
+  "build": {
+    "appId": "asia.keepmoving88.xuxu",
+    "productName": "循序",
+    "copyright": "循序任务空间",
+    "directories": {
+      "buildResources": "electron",
+      "output": "release"
+    },
+    "files": [
+      "electron/**",
+      "dist/**",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "dist", "to": "dist" }
+    ],
+    "win": {
+      "target": ["nsis", "portable"],
+      "icon": "electron/icon.png",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "menuCategory": "循序",
+      "shortcutName": "循序"
+    },
+    "mac": {
+      "target": ["dmg"],
+      "icon": "electron/icon.png",
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "icon": "electron/icon.png",
+      "category": "Office"
+    }
   }
 }

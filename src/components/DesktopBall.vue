@@ -39,13 +39,16 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeLeave))
           <h2 id="ball-title">Windows 桌面悬浮球</h2>
           <button class="dialog-close" type="button" aria-label="关闭" @click="open = false">×</button>
         </header>
-        <div class="permission-help-content ball-content">
-          <p>悬浮球每 10 秒自动同步待办。关闭浏览器后，只需让悬浮球继续运行。</p>
+        <div class=”permission-help-content ball-content”>
+          <p>桌面悬浮球是一个独立的 Electron 应用，每 10 秒自动同步待办，关闭浏览器后仍持续运行。</p>
           <ol>
-            <li><a href="/xuxu-ball.ps1" :download="local ? 'xuxu-ball-local.ps1' : 'xuxu-ball.ps1'">下载新版悬浮球</a>，退出旧版后右键选择“使用 PowerShell 运行”。</li>
-            <li>启动时登录{{ local ? '本机' : '线上' }}账号「{{ account }}」。悬浮球上的数字是待办总数，右键可立即同步或试播。</li>
+            <li>
+              <a href=”/releases/xuxu-ball-setup.exe” download>下载桌面悬浮球安装包</a>（Windows），安装后从开始菜单或桌面快捷方式启动。
+            </li>
+            <li>首次启动会弹出登录窗口，输入{{ local ? '本机' : '线上' }}账号「{{ account }}」的用户名和密码登录。</li>
+            <li>登录后悬浮球悬停在屏幕边缘，显示待办总数；到达提醒时间会发光、抖动。右键可立即同步、预览任务或退出。</li>
           </ol>
-          <p class="permission-help-note">设置了提醒时间的任务到点会发光、抖动。网页退出登录后，悬浮球仍会运行，在共享电脑上记得右键退出。</p>
+          <p class=”permission-help-note”>已安装旧版 PowerShell 悬浮球的，可在右键菜单选择退出后，改用新版桌面应用。在共享电脑上使用完毕请右键退出。</p>
           <label><input v-model="confirmClose" type="checkbox" @change="savePreference" /> 有待办时，在关闭或刷新页面前请求浏览器确认</label>
         </div>
         <footer class="dialog-actions permission-help-actions">

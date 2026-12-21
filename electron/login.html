@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+<title>循序 · 登录</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #111c16; color: #d4f0e0; font-family: system-ui, -apple-system, sans-serif; font-size: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 24px; }
+
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
+  .brand-mark { display: flex; gap: 3px; }
+  .brand-mark span { display: block; width: 7px; border-radius: 2px; }
+  .brand-mark span:nth-child(1) { height: 10px; background: #4dd99a; }
+  .brand-mark span:nth-child(2) { height: 15px; background: #4dd99a; }
+  .brand-mark span:nth-child(3) { height: 20px; background: #4dd99a; }
+  .brand-name { font-size: 18px; font-weight: 700; color: #c5f0d8; letter-spacing: .03em; }
+
+  .card { width: 100%; max-width: 320px; background: #182820; border: 1px solid #2a4a35; border-radius: 16px; padding: 24px; box-shadow: 0 8px 32px #0006; }
+  .card h2 { font-size: 16px; font-weight: 600; margin-bottom: 20px; color: #c5f0d8; }
+
+  label { display: block; font-size: 12px; color: #8bbfa0; margin-bottom: 5px; }
+  input { width: 100%; padding: 9px 12px; background: #0d1a12; border: 1px solid #2a4a35; border-radius: 8px; color: #d4f0e0; font-size: 14px; outline: none; transition: border-color .2s; }
+  input:focus { border-color: #3ecb82; }
+  .field { margin-bottom: 16px; }
+
+  .error { color: #ff7b6e; font-size: 12px; margin-top: 6px; min-height: 18px; }
+
+  button { width: 100%; padding: 10px; background: #2ea67a; border: none; border-radius: 8px; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .2s, opacity .2s; margin-top: 4px; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  button:not(:disabled):hover { background: #38c892; }
+
+  .hint { font-size: 12px; color: #6a9e80; text-align: center; margin-top: 16px; line-height: 1.5; }
+  .server { font-size: 11px; color: #4a7a5a; word-break: break-all; text-align: center; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="brand">
+  <div class="brand-mark"><span></span><span></span><span></span></div>
+  <span class="brand-name">循序</span>
+</div>
+<div class="card">
+  <h2>登录桌面悬浮球</h2>
+  <div class="field">
+    <label for="username">用户名</label>
+    <input id="username" type="text" autocomplete="username" placeholder="输入用户名" />
+  </div>
+  <div class="field">
+    <label for="password">密码</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="输入密码" />
+  </div>
+  <div class="error" id="error"></div>
+  <button id="submit">登录</button>
+  <p class="hint">登录后悬浮球将显示在桌面右侧边缘，每 10 秒自动同步待办。</p>
+  <p class="server" id="server"></p>
+</div>
+
+<script>
+  const usernameInput = document.getElementById('username')
+  const passwordInput = document.getElementById('password')
+  const errorEl       = document.getElementById('error')
+  const submitBtn     = document.getElementById('submit')
+  const serverEl      = document.getElementById('server')
+
+  window.xuxuBall.onLoginInit(({ server }) => {
+    serverEl.textContent = '服务器：' + server
+  })
+
+  window.xuxuBall.onLoginError((message) => {
+    errorEl.textContent = message || '登录失败，请检查账号和密码。'
+    submitBtn.disabled = false
+    submitBtn.textContent = '登录'
+  })
+
+  function doLogin() {
+    const username = usernameInput.value.trim()
+    const password = passwordInput.value
+    if (!username || !password) { errorEl.textContent = '请填写用户名和密码。'; return }
+    errorEl.textContent = ''
+    submitBtn.disabled = true
+    submitBtn.textContent = '登录中…'
+    window.xuxuBall.login({ username, password })
+  }
+
+  submitBtn.addEventListener('click', doLogin)
+  passwordInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin() })
+  usernameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') passwordInput.focus() })
+</script>
+</body>
+</html>

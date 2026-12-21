@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+<title></title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none; -webkit-user-select: none;
+  }
+
+  /* 对齐主进程裁出的圆形区域，切换状态时保持球心固定。 */
+  #wrap {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+  }
+
+  /* ── 球体 ── */
+  #ball {
+    position: relative;
+    cursor: grab;
+    border-radius: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    transition:
+      width  .28s cubic-bezier(.34,1.56,.64,1),
+      height .28s cubic-bezier(.34,1.56,.64,1),
+      background .3s, box-shadow .3s, opacity .3s;
+  }
+  #ball:active { cursor: grabbing; }
+
+  /* 正常态（待机） */
+  #ball.idle {
+    width: 56px; height: 56px; opacity: 0.86;
+    background: radial-gradient(circle at 38% 36%, #2ea67a 0%, #1a5940 100%);
+    box-shadow:
+      0 0 0 1.5px #4dd99a40,
+      0 0 10px 2px #37cd9238,
+      0 2px 8px 0 #0007;
+  }
+  #ball.idle:hover {
+    opacity: 1;
+    box-shadow: 0 0 0 1.5px #4dd99a60, 0 0 18px 5px #37cd9255, 0 3px 12px 0 #0007;
+  }
+
+  /* 展开态（连接中/重试） */
+  #ball.expanded {
+    width: 64px; height: 64px; opacity: 1;
+    background: radial-gradient(circle at 38% 36%, #2ea67a 0%, #1a5940 100%);
+    box-shadow: 0 0 0 1.5px #4dd99a60, 0 0 18px 5px #37cd9255, 0 3px 12px 0 #0009;
+  }
+
+  /* 警报态 */
+  #ball.alert {
+    width: 64px; height: 64px; opacity: 1;
+    background: radial-gradient(circle at 38% 36%, #e8503a 0%, #7a1a10 100%);
+    box-shadow:
+      0 0 0 1.5px #ffc07080,
+      0 0 18px 5px #ff552255,
+      0 3px 12px 0 #0009;
+    animation: breathe 1.4s ease-in-out infinite;
+  }
+
+  .counter {
+    font-size: 18px; font-weight: 700; line-height: 1;
+    color: #fff; letter-spacing: -.5px;
+    text-shadow: 0 1px 4px #0005;
+    pointer-events: none;
+  }
+  #ball.alert .counter { font-size: 22px; }
+
+  .caption {
+    font-size: 10px; font-weight: 500;
+    color: #fff9; text-shadow: 0 1px 3px #0004;
+    pointer-events: none;
+  }
+  #ball.alert .caption { color: #fff; font-size: 11px; }
+
+  /* 高光伪元素 */
+  #ball::before {
+    content: '';
+    position: absolute; top: 10%; left: 20%; width: 46%; height: 36%;
+    border-radius: 50%;
+    background: radial-gradient(ellipse, rgba(255,255,255,.32) 0%, transparent 70%);
+    pointer-events: none;
+  }
+
+  /* breathe：box-shadow 第三层大光晕模拟外环脉冲，不超出窗口 */
+  @keyframes breathe {
+    0%, 100% {
+      box-shadow:
+        0 0 0 1.5px #ffc07080,
+        0 0 14px 3px #ff552240,
+        0 0 0 8px #ff552215,
+        0 3px 12px 0 #0009;
+    }
+    50% {
+      box-shadow:
+        0 0 0 2px #ffc070b0,
+        0 0 30px 10px #ff552270,
+        0 0 0 14px #ff55220a,
+        0 3px 16px 0 #000b;
+    }
+  }
+
+  /* 摇晃 */
+  #ball.shake {
+    animation: shake .55s cubic-bezier(.36,.07,.19,.97) forwards !important;
+  }
+  @keyframes shake {
+    0%  { transform: translateX(0); }
+    15% { transform: translateX(-6px) rotate(-4deg); }
+    30% { transform: translateX( 6px) rotate( 4deg); }
+    45% { transform: translateX(-5px) rotate(-3deg); }
+    60% { transform: translateX( 5px) rotate( 3deg); }
+    75% { transform: translateX(-3px); }
+    90% { transform: translateX( 3px); }
+    100%{ transform: translateX(0); }
+  }
+
+  /* 状态点（右下角） */
+  .dot {
+    position: absolute; bottom: 6px; right: 6px;
+    width: 7px; height: 7px; border-radius: 50%;
+    border: 1.5px solid #12352580;
+    transition: background .4s;
+  }
+  .dot.ok   { background: #4dff9e; }
+  .dot.warn { background: #ffc060; }
+  .dot.err  { background: #ff5520; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="ball" class="idle">
+    <div class="dot ok" id="dot"></div>
+    <span class="counter" id="counter">…</span>
+    <span class="caption" id="caption">待办</span>
+  </div>
+</div>
+
+<script>
+  const ball    = document.getElementById('ball')
+  const counter = document.getElementById('counter')
+  const caption = document.getElementById('caption')
+  const dot     = document.getElementById('dot')
+
+  let shakeQueued  = false
+  let lastAlert    = false
+
+  // ── 摇晃 ─────────────────────────────────────────────────────────────────
+  function triggerShake() {
+    if (shakeQueued) return
+    shakeQueued = true
+    ball.classList.remove('shake')
+    void ball.offsetWidth
+    ball.classList.add('shake')
+    ball.addEventListener('animationend', () => {
+      ball.classList.remove('shake')
+      shakeQueued = false
+    }, { once: true })
+  }
+
+  // ── 拖拽：mousedown → mousemove → IPC moveDelta ──────────────────────────
+  let dragging   = false
+  let dragStartX = 0, dragStartY = 0
+  let didDrag    = false
+
+  ball.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    dragging   = true
+    didDrag    = false
+    dragStartX = e.screenX
+    dragStartY = e.screenY
+    // 拖拽期间保持鼠标不穿透，确保 mousemove/mouseup 能正常接收
+    window.xuxuBall.setMouseThrough(false)
+  })
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return
+    const dx = e.screenX - dragStartX
+    const dy = e.screenY - dragStartY
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+      didDrag    = true
+      dragStartX = e.screenX
+      dragStartY = e.screenY
+      window.xuxuBall.moveDelta(dx, dy)
+    }
+  })
+
+  window.addEventListener('mouseup', (e) => {
+    if (!dragging || e.button !== 0) return
+    dragging = false
+    if (didDrag) window.xuxuBall.snapToEdge()
+    else if (lastAlert) window.xuxuBall.acknowledge()
+    window.xuxuBall.setMouseThrough(!ball.matches(':hover'))
+  })
+
+  ball.addEventListener('mouseenter', () => {
+    // 悬停球体实际像素时关闭穿透，恢复完整鼠标交互
+    window.xuxuBall.setMouseThrough(false)
+  })
+  ball.addEventListener('mouseleave', () => {
+    if (!dragging) {
+      // 鼠标离开球体：恢复透明区域穿透，回到“独立圆形”状态
+      window.xuxuBall.setMouseThrough(true)
+    }
+  })
+
+  ball.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    window.xuxuBall.menu()
+  })
+
+  // ── 状态更新 ──────────────────────────────────────────────────────────────
+  window.xuxuBall.onState((state) => {
+    const { status, total, alert } = state
+
+    ball.classList.remove('idle', 'expanded', 'alert')
+    if (alert) {
+      ball.classList.add('alert')
+    } else if (status !== 'ready') {
+      ball.classList.add('expanded')
+    } else {
+      ball.classList.add('idle')
+    }
+
+    if (alert) {
+      counter.textContent = '!'
+      caption.textContent = '到点了'
+    } else {
+      counter.textContent = status === 'login' ? '—' : String(total)
+      caption.textContent = {
+        login: '未登录', connecting: '连接中', retrying: '重试中', ready: '待办'
+      }[status] || '待办'
+    }
+
+    dot.className = 'dot ' + (
+      status === 'ready'    ? 'ok'   :
+      status === 'retrying' ? 'warn' : 'err'
+    )
+
+    if (alert && !lastAlert) triggerShake()
+    lastAlert = alert
+  })
+
+  window.xuxuBall.onNotify((titles) => {
+    if (!titles.length) return
+    triggerShake()
+  })
+</script>
+</body>
+</html>

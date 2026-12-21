@@ -335,6 +335,8 @@ async function submitAuth() {
     signedInUsername.value = result.username
     sessionStorage.setItem('task-token', result.accessToken)
     sessionStorage.setItem('task-username', result.username)
+    // 在 Electron 桌面应用中，把 token 同步给悬浮球主进程，无需单独登录
+    window.xuxuBall?.shareToken({ token: result.accessToken, username: result.username })
     restoreOfflineState()
     password.value = ''
     passwordVisible.value = false
@@ -1237,6 +1239,8 @@ function logout() {
   authError.value = ''
   sessionStorage.removeItem('task-token')
   sessionStorage.removeItem('task-username')
+  // 通知悬浮球主进程登出
+  window.xuxuBall?.shareToken({ token: '' })
 }
 
 function initials(value) {
@@ -1295,7 +1299,9 @@ onMounted(async () => {
   window.addEventListener('online', handleBrowserOnline)
   window.addEventListener('offline', handleBrowserOffline)
   registerAppShell()
+  // 启动/刷新时若 sessionStorage 已有 token，立即同步给悬浮球主进程
   if (accessToken.value) {
+    window.xuxuBall?.shareToken({ token: accessToken.value, username: signedInUsername.value })
     restoreOfflineState()
     await loadTasks()
     await loadAuxiliaryData()
