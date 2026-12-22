@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.1.1",
-    "electron": "36.4.0",
+    "electron": "42.11.16",
     "electron-builder": "25.1.8",
     "vite": "7.3.1"
   },
