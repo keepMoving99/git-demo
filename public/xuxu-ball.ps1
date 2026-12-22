@@ -12,7 +12,8 @@ try {
     Add-Type -AssemblyName System.Net.Http
     $server = if ($PSCommandPath -match 'xuxu-ball-local( \(\d+\))?\.ps1$') {
         'http://localhost:8080'
-    } else {
+    }
+    else {
         'https://tasks.keepmoving88.asia'
     }
     $handler = [Net.Http.HttpClientHandler]::new()
@@ -53,18 +54,18 @@ try {
     $window.Left = $area.Right - 90
     $window.Top = $area.Top + $area.Height * 0.42
     $state = @{
-        login = $login
-        request = $null
-        signingIn = $true
-        nextSync = 0
-        total = 0
-        status = '连接中'
-        events = @()
+        login        = $login
+        request      = $null
+        signingIn    = $true
+        nextSync     = 0
+        total        = 0
+        status       = '连接中'
+        events       = @()
         acknowledged = @{}
-        active = @()
-        preview = $false
-        alert = $false
-        since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        active       = @()
+        preview      = $false
+        alert        = $false
+        since        = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     }
     $menu = New-Object Windows.Controls.ContextMenu
     $refresh = New-Object Windows.Controls.MenuItem
@@ -73,20 +74,20 @@ try {
     $retry = New-Object Windows.Controls.MenuItem
     $retry.Header = '重新登录'
     $retry.Add_Click({
-        $credential = Get-Credential -Message $loginMessage
-        if ($credential) {
-            $state.login = $credential
-            $state.signingIn = $true
-            $state.status = '连接中'
-            $state.nextSync = 0
-            $state.total = 0
-            $state.events = @()
-            $state.acknowledged = @{}
-            $state.since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-            $http.DefaultRequestHeaders.Authorization = $null
-            Update-ReminderBall
-        }
-    })
+            $credential = Get-Credential -Message $loginMessage
+            if ($credential) {
+                $state.login = $credential
+                $state.signingIn = $true
+                $state.status = '连接中'
+                $state.nextSync = 0
+                $state.total = 0
+                $state.events = @()
+                $state.acknowledged = @{}
+                $state.since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $http.DefaultRequestHeaders.Authorization = $null
+                Update-ReminderBall
+            }
+        })
     $preview = New-Object Windows.Controls.MenuItem
     $preview.Header = '试播提醒'
     $preview.Add_Click({ $state.preview = $true; Update-ReminderBall })
@@ -109,15 +110,17 @@ try {
                 $state.request = $null
                 $retry.IsEnabled = $true
                 $response = $request.GetAwaiter().GetResult()
-                if (-not $state.signingIn -and [int]$response.StatusCode -in 401,403) {
+                if (-not $state.signingIn -and [int]$response.StatusCode -in 401, 403) {
                     $http.DefaultRequestHeaders.Authorization = $null
                     $state.signingIn = $true
                     $state.nextSync = 0
-                } elseif ($state.signingIn -and [int]$response.StatusCode -in 400,401,403) {
+                }
+                elseif ($state.signingIn -and [int]$response.StatusCode -in 400, 401, 403) {
                     $state.status = '请登录'
                     $state.nextSync = [long]::MaxValue
                     return
-                } else {
+                }
+                else {
                     $null = $response.EnsureSuccessStatusCode()
                     $raw = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
                     $data = ConvertFrom-Json -InputObject $raw
@@ -126,14 +129,16 @@ try {
                         $http.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $data.accessToken)
                         $state.signingIn = $false
                         $state.nextSync = 0
-                    } else {
+                    }
+                    else {
                         if (-not $raw.TrimStart().StartsWith('[')) { throw '任务响应异常' }
                         $tasks = @($data | Where-Object { $_ -and -not $_.completed -and -not $_.skipped })
                         $events = foreach ($task in $tasks) {
                             if (-not $task.reminderAt) { continue }
                             $date = if ($task.reminderAt -is [datetime]) {
                                 [DateTimeOffset]$task.reminderAt
-                            } else {
+                            }
+                            else {
                                 [DateTimeOffset]::Parse($task.reminderAt, [Globalization.CultureInfo]::InvariantCulture)
                             }
                             $at = $date.ToUnixTimeMilliseconds()
@@ -154,15 +159,18 @@ try {
                 $body = @{ username = $credential.UserName; password = $credential.Password } | ConvertTo-Json -Compress
                 $content = [Net.Http.StringContent]::new($body, [Text.Encoding]::UTF8, 'application/json')
                 $state.request = $http.PostAsync("$server/api/auth/login", $content)
-            } else {
+            }
+            else {
                 $state.request = $http.GetAsync("$server/api/tasks")
             }
             $retry.IsEnabled = $false
-        } catch {
+        }
+        catch {
             $state.status = '重试中'
             $state.nextSync = $now + 10000
             $retry.IsEnabled = $true
-        } finally {
+        }
+        finally {
             if ($response) { $response.Dispose() }
         }
     }
@@ -171,8 +179,8 @@ try {
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Sync-DesktopTasks $now
         $state.active = @($state.events | Where-Object {
-            $_.at -le $now -and -not $state.acknowledged.ContainsKey("$($_.id)/$($_.at)")
-        })
+                $_.at -le $now -and -not $state.acknowledged.ContainsKey("$($_.id)/$($_.at)")
+            })
         $upcoming = @($state.events | Where-Object { $_.at -gt $now })
         $alert = $state.preview -or $state.active.Count -gt 0
         if ($alert -ne $state.alert) {
@@ -197,7 +205,8 @@ try {
                 $pulse.AutoReverse = $true
                 $pulse.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
                 $ball.Effect.BeginAnimation([Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, $pulse)
-            } else {
+            }
+            else {
                 $ball.RenderTransform.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $null)
                 $ball.Effect.BeginAnimation([Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, $null)
                 $ball.Background = '#23634E'
@@ -212,7 +221,8 @@ try {
             $names = @($state.active | ForEach-Object { $_.title })
             if ($state.preview) { $names += '悬浮球试播' }
             $state.message = $names -join [Environment]::NewLine
-        } else {
+        }
+        else {
             $counter.Text = [string]$state.total
             $caption.Text = $state.status
             $state.message = "$($state.login.UserName) · $($state.total) 项待办，暂无即将到来的提醒。"
@@ -232,29 +242,31 @@ try {
     }
 
     $ball.Add_MouseLeftButtonDown({
-        $origin = $window.Left
-        $top = $window.Top
-        $window.DragMove()
-        if ([Math]::Abs($window.Left - $origin) + [Math]::Abs($window.Top - $top) -gt 4) {
-            $window.Left = if ($window.Left + 53 -lt $area.Left + $area.Width / 2) { $area.Left - 16 } else { $area.Right - 90 }
-            $window.Top = [Math]::Max($area.Top, [Math]::Min($area.Bottom - 106, $window.Top))
-            return
-        }
-        $shown = $state.active
-        [Windows.MessageBox]::Show($window, $state.message, '循序 · 任务提醒') | Out-Null
-        foreach ($item in $shown) { $state.acknowledged["$($item.id)/$($item.at)"] = $true }
-        $state.preview = $false
-        Update-ReminderBall
-    })
+            $origin = $window.Left
+            $top = $window.Top
+            $window.DragMove()
+            if ([Math]::Abs($window.Left - $origin) + [Math]::Abs($window.Top - $top) -gt 4) {
+                $window.Left = if ($window.Left + 53 -lt $area.Left + $area.Width / 2) { $area.Left - 16 } else { $area.Right - 90 }
+                $window.Top = [Math]::Max($area.Top, [Math]::Min($area.Bottom - 106, $window.Top))
+                return
+            }
+            $shown = $state.active
+            [Windows.MessageBox]::Show($window, $state.message, '循序 · 任务提醒') | Out-Null
+            foreach ($item in $shown) { $state.acknowledged["$($item.id)/$($item.at)"] = $true }
+            $state.preview = $false
+            Update-ReminderBall
+        })
     $timer = New-Object Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromSeconds(1)
     $timer.Add_Tick({ Update-ReminderBall })
     Update-ReminderBall
     $timer.Start()
     $window.ShowDialog() | Out-Null
-} catch {
+}
+catch {
     [Windows.MessageBox]::Show($_.Exception.Message, '循序 · 悬浮球启动失败') | Out-Null
-} finally {
+}
+finally {
     if ($timer) { $timer.Stop() }
     if ($http) { $http.Dispose() }
     $instance.Dispose()

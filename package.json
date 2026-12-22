@@ -10,8 +10,8 @@
     "preview": "vite preview",
     "electron:dev": "npm run build && electron .",
     "electron:start": "electron .",
-    "electron:pack": "electron-builder --dir",
-    "electron:dist": "npm run build && electron-builder",
+    "electron:pack": "npm run build && node scripts/package-electron.mjs --dir",
+    "electron:dist": "npm run build && node scripts/package-electron.mjs",
     "gen:icon": "node scripts/gen-icon.mjs"
   },
   "dependencies": {
@@ -27,6 +27,8 @@
     "appId": "asia.keepmoving88.xuxu",
     "productName": "循序",
     "copyright": "循序任务空间",
+    "npmRebuild": false,
+    "electronDist": "node_modules/electron/dist",
     "directories": {
       "buildResources": "electron",
       "output": "release"
@@ -35,9 +37,6 @@
       "electron/**",
       "dist/**",
       "package.json"
-    ],
-    "extraResources": [
-      { "from": "dist", "to": "dist" }
     ],
     "win": {
       "target": ["nsis", "portable"],

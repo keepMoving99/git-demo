@@ -205,7 +205,7 @@
     if (!dragging || e.button !== 0) return
     dragging = false
     if (didDrag) window.xuxuBall.snapToEdge()
-    else if (lastAlert) window.xuxuBall.acknowledge()
+    else window.xuxuBall.openApp()
     window.xuxuBall.setMouseThrough(!ball.matches(':hover'))
   })
 

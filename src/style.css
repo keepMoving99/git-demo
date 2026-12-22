@@ -72,6 +72,9 @@ kbd { padding: 3px 6px; border: 1px solid #e6e9e5; border-radius: 5px; backgroun
 .nav-count.count-alert { color: var(--danger); font-weight: 700; }
 .sidebar-bottom { display: grid; gap: 16px; margin-top: auto; }
 .reminder-controls { display: grid; gap: 10px; padding: 11px; border: 1px solid #dce7df; border-radius: 13px; background: linear-gradient(145deg, #fff, #f7faf7); box-shadow: 0 4px 12px rgb(31 60 45 / 4%); }
+.desktop-reminder-entry { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #dce7df; border-radius: 12px; background: #fff; color: var(--green); font-size: 14px; font-weight: 600; }
+.desktop-reminder-entry:hover { background: #f1f8f2; border-color: #aac9b4; }
+.desktop-reminder-entry > span:last-child { margin-left: auto; font-size: 20px; font-weight: 400; }
 .reminder-controls-enabled { border-color: #b9d6c2; background: linear-gradient(145deg, #f1f8f2, #fff); }
 .reminder-state { display: flex; min-width: 0; align-items: center; gap: 9px; }
 .bell-icon { display: grid; width: 30px; height: 30px; flex: 0 0 30px; place-items: center; border: 1px solid #d8e5dc; border-radius: 9px; background: #f1f6f2; color: #66766c; }

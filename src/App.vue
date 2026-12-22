@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createApiRequest } from './api/request.js'
 import { createTaskApi } from './api/tasks.js'
 import QuickCapture from './components/QuickCapture.vue'
-import DesktopBall from './components/DesktopBall.vue'
 import LegacyScheduleRepair from './components/LegacyScheduleRepair.vue'
 import TaskCard from './components/TaskCard.vue'
 import TaskActionConfirmationDialog from './components/TaskActionConfirmationDialog.vue'
@@ -69,6 +68,7 @@ const savingTask = ref(false)
 const savingQuickTask = ref(false)
 const repairingLegacyTasks = ref(false)
 const taskDialogOpen = ref(false)
+const isDesktop = window.location.protocol === 'xuxu:'
 const strongReminderSettingsOpen = ref(false)
 const reminderSelectionTouched = ref(false)
 const taskAwaitingCompletion = ref(null)
@@ -343,7 +343,7 @@ async function submitAuth() {
     await loadTasks()
     await loadAuxiliaryData()
     await syncOfflineQueue()
-    await restorePushState()
+    if (!isDesktop) await restorePushState()
     startReminderPolling()
   } catch (error) {
     authError.value = error.message
@@ -1214,7 +1214,7 @@ async function handleBrowserOnline() {
 }
 
 function registerAppShell() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
+  if (!isDesktop && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
 }
 
 function logout() {
@@ -1306,7 +1306,7 @@ onMounted(async () => {
     await loadTasks()
     await loadAuxiliaryData()
     await syncOfflineQueue()
-    await restorePushState()
+    if (!isDesktop) await restorePushState()
     startReminderPolling()
   }
   clockTimer = setInterval(() => { now.value = new Date() }, 30000)
@@ -1411,7 +1411,16 @@ onUnmounted(() => {
         <div v-if="offlineMode || offlineQueueCount" class="offline-status" :class="{ syncing: !offlineMode && offlineQueueCount }">
           <span class="offline-dot"></span>{{ offlineMode ? '离线使用中' : '待同步 ' + offlineQueueCount + ' 项' }}
         </div>
-        <div class="reminder-controls" :class="{ 'reminder-controls-enabled': pushEnabled }">
+        <button v-if="isDesktop" type="button" class="desktop-reminder-entry" aria-haspopup="dialog" @click="strongReminderSettingsOpen = true">
+          <span class="bell-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+            </svg>
+          </span>
+          强提醒设置
+          <span aria-hidden="true">›</span>
+        </button>
+        <div v-else class="reminder-controls" :class="{ 'reminder-controls-enabled': pushEnabled }">
           <div class="reminder-state">
             <span class="bell-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none">
@@ -1447,7 +1456,6 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
-        <DesktopBall :has-tasks="openTasks.length > 0" :account="signedInUsername" />
         <div class="account-row">
           <span class="avatar">{{ initials(signedInUsername) }}</span>
           <div class="account-name"><strong>{{ signedInUsername }}</strong><small>个人空间</small></div>
@@ -1608,8 +1616,9 @@ onUnmounted(() => {
         <div class="permission-help-content strong-reminder-options">
           <label class="strong-reminder-option"><input v-model="strongReminderSettings.screenShake" type="checkbox" @change="saveStrongReminderSettings" /><span><strong>屏幕轻微抖动</strong><small>任务到点且页面打开时短暂提示。</small></span></label>
           <label class="strong-reminder-option"><input v-model="strongReminderSettings.redFrame" type="checkbox" @change="saveStrongReminderSettings" /><span><strong>整屏红色边框</strong><small>页面打开时持续显示，点击“知道了”后关闭。</small></span></label>
-          <label class="strong-reminder-option"><input v-model="strongReminderSettings.persistentNotification" type="checkbox" @change="saveStrongReminderSettings" /><span><strong>系统通知保持显示</strong><small>页面关闭时也适用；支持此选项的系统会等你手动关闭通知。</small></span></label>
-          <p class="permission-help-note">关闭项目页面后，网页动画无法运行；已开启的后台推送会通过系统通知提醒。浏览器需保持后台运行。</p>
+          <label class="strong-reminder-option"><input v-model="strongReminderSettings.persistentNotification" type="checkbox" @change="saveStrongReminderSettings" /><span><strong>系统通知保持显示</strong><small>{{ isDesktop ? '在支持的系统上，通知会保留到你手动关闭。' : '页面关闭时也适用；支持此选项的系统会等你手动关闭通知。' }}</small></span></label>
+          <p v-if="isDesktop" class="permission-help-note">抖动和红色边框只在任务窗口内显示。关闭窗口后，悬浮球仍会提醒你，直到你退出循序。</p>
+          <p v-else class="permission-help-note">关闭项目页面后，网页动画无法运行；已开启的后台推送会通过系统通知提醒。浏览器需保持后台运行。</p>
         </div>
         <footer class="dialog-actions permission-help-actions">
           <button class="secondary-button" type="button" @click="Object.assign(strongReminderSettings, { screenShake: false, redFrame: false, persistentNotification: false }); saveStrongReminderSettings()">恢复默认</button>

@@ -126,7 +126,7 @@ const MIME_TYPES = {
 }
 
 function distRoot() {
-  return DEV_MODE ? path.join(app.getAppPath(), 'dist') : path.join(process.resourcesPath, 'dist')
+  return path.join(app.getAppPath(), 'dist')
 }
 
 async function handleAppRequest(request) {
@@ -318,7 +318,8 @@ function showLoginWindow(prefillUsername) {
   }
   loginWindow = new BrowserWindow({
     width: 380,
-    height: 480,
+    height: 540,
+    useContentSize: true,
     resizable: false,
     minimizable: false,
     maximizable: false,
@@ -354,7 +355,7 @@ function sendBallState() {
 }
 
 // ── 主界面窗口（打包后的前端，经 xuxu:// 协议加载） ──────────────────────────
-function injectSessionToken() {
+function injectSessionToken(replaceSession = false) {
   if (!mainWebWindow || mainWebWindow.isDestroyed() || !taskSync) return
   const token = taskSync.hasToken() ? taskSync.getToken() : ''
   const username = taskSync.getUsername()
@@ -364,7 +365,7 @@ function injectSessionToken() {
   mainWebWindow.webContents.executeJavaScript(`
     (function(){
       var already = sessionStorage.getItem('task-token')
-      if (!already) {
+      if (!already || (${replaceSession === true} && already !== ${JSON.stringify(token)})) {
         sessionStorage.setItem('task-token', ${JSON.stringify(token)});
         sessionStorage.setItem('task-username', ${JSON.stringify(username)});
         return 'injected'
@@ -379,7 +380,10 @@ function injectSessionToken() {
 }
 
 function createMainWebWindow() {
-  if (!fs.existsSync(path.join(distRoot(), 'index.html'))) return
+  if (!fs.existsSync(path.join(distRoot(), 'index.html'))) {
+    dialog.showErrorBox('无法打开任务空间', '应用文件不完整，请退出循序并重新安装最新版。')
+    return
+  }
   mainWebWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -394,10 +398,18 @@ function createMainWebWindow() {
       preload: path.join(__dirname, 'preload-main.js'),
     },
   })
-  mainWebWindow.loadURL(APP_SCHEME + '://app/index.html').catch(() => {})
+  const win = mainWebWindow
+  win.loadURL(APP_SCHEME + '://app/index.html').catch((error) => {
+    if (win.isDestroyed() || error.code === 'ERR_ABORTED') return
+    console.error('任务空间加载失败', error)
+    win.destroy()
+    dialog.showErrorBox('无法打开任务空间', '页面加载失败，请重新打开任务空间。若仍无法打开，请重新安装最新版。')
+  })
   // did-finish-load 注入作为兜底（token 在页面加载期间更新时）
   mainWebWindow.webContents.on('did-finish-load', () => injectSessionToken())
-  mainWebWindow.once('ready-to-show', () => mainWebWindow.show())
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) win.show()
+  })
   mainWebWindow.on('closed', () => { mainWebWindow = null })
   mainWebWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('http://') || url.startsWith('https://')) shell.openExternal(url)
@@ -405,13 +417,13 @@ function createMainWebWindow() {
   })
 }
 
-function openMainWebWindow() {
+function openMainWebWindow(replaceSession = false) {
   if (mainWebWindow && !mainWebWindow.isDestroyed()) {
     if (mainWebWindow.isMinimized()) mainWebWindow.restore()
     mainWebWindow.show()
     mainWebWindow.focus()
     // 窗口已存在时也注入最新 token（防止 token 更新但窗口已打开的情况）
-    injectSessionToken()
+    injectSessionToken(replaceSession)
   } else {
     createMainWebWindow()
   }
@@ -475,6 +487,7 @@ ipcMain.on('ball-login', async (_event, credentials) => {
   try {
     await taskSync.login(credentials.username, credentials.password)
     if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close()
+    openMainWebWindow(true)
   } catch (error) {
     if (loginWindow && !loginWindow.isDestroyed()) {
       loginWindow.webContents.send('login-error', String(error && error.message ? error.message : '登录失败'))
@@ -482,7 +495,8 @@ ipcMain.on('ball-login', async (_event, credentials) => {
   }
 })
 
-ipcMain.on('ball-acknowledge', () => {
+ipcMain.on('ball-open-app', () => {
+  openMainWebWindow()
   const snapshot = taskSync.snapshot()
   if (!snapshot.alert) return
   const titles = snapshot.active.map((event) => event.title)

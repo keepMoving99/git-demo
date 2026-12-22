@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('xuxuBall', {
   onLoginInit: (listener) => ipcRenderer.on('login-init',  (_e, p) => listener(p)),
   onLoginError:(listener) => ipcRenderer.on('login-error', (_e, m) => listener(m)),
   login:       (payload)  => ipcRenderer.send('ball-login', payload),
-  acknowledge: ()         => ipcRenderer.send('ball-acknowledge'),
+  openApp:     ()         => ipcRenderer.send('ball-open-app'),
   sync:        ()         => ipcRenderer.send('ball-sync'),
   menu:        ()         => ipcRenderer.send('ball-menu'),
   // 拖拽：渲染进程发送 screen 坐标偏移，主进程调用 win.setPosition()
