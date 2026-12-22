@@ -71,6 +71,9 @@ kbd { padding: 3px 6px; border: 1px solid #e6e9e5; border-radius: 5px; backgroun
 .nav-count { margin-left: auto; color: #a1aaa4; font-size: 13px; font-variant-numeric: tabular-nums; }
 .nav-count.count-alert { color: var(--danger); font-weight: 700; }
 .sidebar-bottom { display: grid; gap: 16px; margin-top: auto; }
+.desktop-download { display: flex; align-items: center; gap: 8px; padding: 11px 12px; border: 1px solid #cfdfd5; border-radius: 11px; color: var(--green); background: #fff; font-size: 14px; font-weight: 600; text-decoration: none; }
+.desktop-download small { margin-left: auto; color: #557361; font-weight: 400; }
+.desktop-download:hover, .desktop-download:focus-visible { background: #edf6ef; border-color: #92bda5; }
 .reminder-controls { display: grid; gap: 10px; padding: 11px; border: 1px solid #dce7df; border-radius: 13px; background: linear-gradient(145deg, #fff, #f7faf7); box-shadow: 0 4px 12px rgb(31 60 45 / 4%); }
 .desktop-reminder-entry { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #dce7df; border-radius: 12px; background: #fff; color: var(--green); font-size: 14px; font-weight: 600; }
 .desktop-reminder-entry:hover { background: #f1f8f2; border-color: #aac9b4; }
@@ -297,6 +300,8 @@ kbd { padding: 3px 6px; border: 1px solid #e6e9e5; border-radius: 5px; backgroun
   .nav-symbol { width: auto; font-size: 14px; }
   .nav-count { display: none; }
   .sidebar-bottom { position: absolute; top: 10px; right: 13px; display: flex; align-items: center; gap: 9px; margin: 0; }
+  .desktop-download { justify-content: center; width: 34px; height: 34px; padding: 0; }
+  .desktop-download span, .desktop-download small { display: none; }
   .reminder-controls { display: flex; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   .reminder-state, .reminder-test { display: none; }
   .reminder-actions { display: contents; }

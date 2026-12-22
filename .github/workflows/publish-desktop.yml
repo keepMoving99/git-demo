@@ -1,0 +1,46 @@
+name: Publish Windows desktop
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx --no-install electron-builder --win nsis --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-installer
+          path: release/xuxu-setup.exe
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-installer
+      - name: Publish installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view desktop-windows >/dev/null 2>&1; then
+            gh release upload desktop-windows xuxu-setup.exe --clobber
+          else
+            gh release create desktop-windows xuxu-setup.exe --target "$GITHUB_SHA" --title "循序 Windows 桌面版" --notes "下载 xuxu-setup.exe 后双击安装，适用于 Windows 64 位系统。"
+          fi

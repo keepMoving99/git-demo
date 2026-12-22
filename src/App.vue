@@ -1456,6 +1456,20 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+        <a
+          v-if="!isDesktop"
+          class="desktop-download"
+          href="https://github.com/keepMoving99/git-demo/releases/download/desktop-windows/xuxu-setup.exe"
+          aria-label="下载循序桌面版（Windows 64 位）"
+          title="下载 Windows 64 位安装包，下载后双击安装"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+          </svg>
+          <span>下载桌面版</span><small>Windows</small>
+        </a>
         <div class="account-row">
           <span class="avatar">{{ initials(signedInUsername) }}</span>
           <div class="account-name"><strong>{{ signedInUsername }}</strong><small>个人空间</small></div>

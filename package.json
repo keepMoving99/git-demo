@@ -35,6 +35,7 @@
     },
     "files": [
       "electron/**",
+      "!electron/_test_api.mjs",
       "dist/**",
       "package.json"
     ],
@@ -44,6 +45,7 @@
       "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
+      "artifactName": "xuxu-setup.exe",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
