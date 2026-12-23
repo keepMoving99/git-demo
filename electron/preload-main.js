@@ -7,7 +7,11 @@
  * 注意：contextIsolation:true 下 preload 与页面共享同一个 DOM 的 sessionStorage，
  * 所以在此写入对页面脚本立即可见，无需任何桥接。
  */
-const { ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer } = require('electron')
+
+contextBridge.exposeInMainWorld('xuxuBall', {
+  shareToken: ({ token, username }) => ipcRenderer.send('ball-share-token', { token, username }),
+})
 
 try {
   const session = ipcRenderer.sendSync('get-session')

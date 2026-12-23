@@ -24,7 +24,9 @@ if (!gotLock) {
 
 let tray = null
 let ballWindow = null
-let loginWindow = null
+let background = false
+let ballPreference = null
+let prompting = false
 let mainWebWindow = null
 let taskSync = null
 let quitHandled = false
@@ -290,7 +292,7 @@ function createBallWindow() {
   ballWindow.loadFile(path.join(__dirname, 'ball.html'))
 
   ballWindow.once('ready-to-show', () => {
-    ballWindow.showInactive()
+    if (shouldShowBall()) ballWindow.showInactive()
     sendBallState()
   })
 
@@ -308,77 +310,67 @@ function createBallWindow() {
   ballWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 }
 
-// ── 登录窗口 ─────────────────────────────────────────────────────────────────
-function showLoginWindow(prefillUsername) {
-  if (loginWindow && !loginWindow.isDestroyed()) {
-    if (loginWindow.isMinimized()) loginWindow.restore()
-    loginWindow.show()
-    loginWindow.focus()
+function preferenceFile() {
+  return path.join(app.getPath('userData'), 'background-ball.json')
+}
+
+function shouldShowBall() {
+  return !quitHandled && background && ballPreference === true && taskSync.hasToken()
+}
+
+function updateBall() {
+  if (!shouldShowBall()) {
+    ballWindow?.hide()
     return
   }
-  loginWindow = new BrowserWindow({
-    width: 380,
-    height: 540,
-    useContentSize: true,
-    resizable: false,
-    minimizable: false,
-    maximizable: false,
-    show: false,
-    autoHideMenuBar: true,
-    title: '循序 · 登录',
-    icon: buildTrayIcon(),
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      preload: path.join(__dirname, 'preload.js'),
-    },
-  })
-  loginWindow.setMenu(null)
-  loginWindow.loadFile(path.join(__dirname, 'login.html'))
-  loginWindow.once('ready-to-show', () => {
-    loginWindow.show()
-    loginWindow.webContents.send('login-init', {
-      server: API_BASE,
-      username: prefillUsername || (taskSync && taskSync.getUsername()) || '',
+  if (!ballWindow) createBallWindow()
+  else if (!ballWindow.webContents.isLoading()) ballWindow.showInactive()
+}
+
+function setBallPreference(enabled) {
+  ballPreference = enabled
+  try {
+    fs.writeFileSync(preferenceFile(), JSON.stringify(enabled), 'utf8')
+  } catch (error) {
+    console.error('保存悬浮球设置失败', error)
+    dialog.showErrorBox('设置未保存', '本次选择仅在退出循序前有效。')
+  }
+  tray.setContextMenu(Menu.buildFromTemplate(buildSharedMenu()))
+  updateBall()
+}
+
+function enterBackground() {
+  if (quitHandled) return
+  background = true
+  if (!taskSync.hasToken() || prompting) return
+  if (ballPreference !== null) return updateBall()
+  prompting = true
+  try {
+    const choice = dialog.showMessageBoxSync({
+      type: 'question', title: '循序', message: '在后台显示桌面悬浮球吗？',
+      detail: '悬浮球会显示待办数量，到点发光提醒。点击它可返回任务空间。选择会保存在这台电脑上，随时可在托盘菜单中修改。',
+      buttons: ['显示悬浮球', '不显示'], defaultId: 0, cancelId: 1, noLink: true,
     })
-  })
-  loginWindow.on('closed', () => { loginWindow = null })
-  loginWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    if (!quitHandled) setBallPreference(choice === 0)
+  } finally {
+    prompting = false
+  }
+}
+
+function enterForeground() {
+  background = false
+  updateBall()
 }
 
 function sendBallState() {
-  if (!ballWindow || ballWindow.isDestroyed() || !taskSync) return
+  if (!taskSync) return
+  if (!taskSync.hasToken()) updateBall()
   const state = taskSync.snapshot()
   if (tray && !tray.isDestroyed()) tray.setToolTip(state.message || '循序 · 桌面悬浮球')
-  ballWindow.webContents.send('ball-state', state)
+  ballWindow?.webContents.send('ball-state', state)
 }
 
 // ── 主界面窗口（打包后的前端，经 xuxu:// 协议加载） ──────────────────────────
-function injectSessionToken(replaceSession = false) {
-  if (!mainWebWindow || mainWebWindow.isDestroyed() || !taskSync) return
-  const token = taskSync.hasToken() ? taskSync.getToken() : ''
-  const username = taskSync.getUsername()
-  if (!token) return
-  // 注入 token 后判断是否需要刷新页面（SPA 在模块初始化时读 sessionStorage，
-  // 注入后 Vue ref 不会响应式更新，必须 reload 才能让 SPA 感知到登录态）
-  mainWebWindow.webContents.executeJavaScript(`
-    (function(){
-      var already = sessionStorage.getItem('task-token')
-      if (!already || (${replaceSession === true} && already !== ${JSON.stringify(token)})) {
-        sessionStorage.setItem('task-token', ${JSON.stringify(token)});
-        sessionStorage.setItem('task-username', ${JSON.stringify(username)});
-        return 'injected'
-      }
-      return 'skip'
-    })()
-  `).then((result) => {
-    if (result === 'injected' && mainWebWindow && !mainWebWindow.isDestroyed()) {
-      mainWebWindow.webContents.reload()
-    }
-  }).catch(() => {})
-}
-
 function createMainWebWindow() {
   if (!fs.existsSync(path.join(distRoot(), 'index.html'))) {
     dialog.showErrorBox('无法打开任务空间', '应用文件不完整，请退出循序并重新安装最新版。')
@@ -405,8 +397,20 @@ function createMainWebWindow() {
     win.destroy()
     dialog.showErrorBox('无法打开任务空间', '页面加载失败，请重新打开任务空间。若仍无法打开，请重新安装最新版。')
   })
-  // did-finish-load 注入作为兜底（token 在页面加载期间更新时）
-  mainWebWindow.webContents.on('did-finish-load', () => injectSessionToken())
+  win.on('minimize', enterBackground)
+  win.on('restore', enterForeground)
+  win.on('show', () => {
+    if (!win.isMinimized()) enterForeground()
+  })
+  win.on('close', (event) => {
+    if (quitHandled) return
+    event.preventDefault()
+    win.hide()
+    enterBackground()
+  })
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith(APP_SCHEME + '://app/')) event.preventDefault()
+  })
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) win.show()
   })
@@ -417,13 +421,12 @@ function createMainWebWindow() {
   })
 }
 
-function openMainWebWindow(replaceSession = false) {
+function openMainWebWindow() {
+  enterForeground()
   if (mainWebWindow && !mainWebWindow.isDestroyed()) {
     if (mainWebWindow.isMinimized()) mainWebWindow.restore()
     mainWebWindow.show()
     mainWebWindow.focus()
-    // 窗口已存在时也注入最新 token（防止 token 更新但窗口已打开的情况）
-    injectSessionToken(replaceSession)
   } else {
     createMainWebWindow()
   }
@@ -449,9 +452,10 @@ function buildSharedMenu() {
     { type: 'separator' },
     { label: '立即同步', click: () => { taskSync && taskSync.refreshNow() } },
     { label: '试播提醒', click: () => { taskSync && taskSync.setPreview(true) } },
-    { label: '重新登录', click: () => showLoginWindow(taskSync && taskSync.getUsername()) },
+    { label: '后台显示悬浮球', type: 'checkbox', checked: ballPreference === true,
+      click: (item) => setBallPreference(item.checked) },
     { type: 'separator' },
-    { label: '退出悬浮球', click: () => quitApp() },
+    { label: '退出循序', click: () => quitApp() },
   ]
 }
 
@@ -483,18 +487,6 @@ function quitApp() {
 }
 
 // ── IPC ──────────────────────────────────────────────────────────────────────
-ipcMain.on('ball-login', async (_event, credentials) => {
-  try {
-    await taskSync.login(credentials.username, credentials.password)
-    if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close()
-    openMainWebWindow(true)
-  } catch (error) {
-    if (loginWindow && !loginWindow.isDestroyed()) {
-      loginWindow.webContents.send('login-error', String(error && error.message ? error.message : '登录失败'))
-    }
-  }
-})
-
 ipcMain.on('ball-open-app', () => {
   openMainWebWindow()
   const snapshot = taskSync.snapshot()
@@ -526,20 +518,23 @@ ipcMain.on('ball-mouse-through', (_event, through) => {
 
 // SPA 登录成功后把 token 推给主进程，悬浮球直接复用，无需单独登录。
 // payload: { token, username } 或 { token: '' } 表示登出。
-ipcMain.on('ball-share-token', (_event, payload) => {
-  if (!taskSync) return
-  if (payload && payload.token) {
+function isTaskPage(event) {
+  return event.sender === mainWebWindow?.webContents &&
+    event.senderFrame?.url.startsWith(APP_SCHEME + '://app/')
+}
+
+ipcMain.on('ball-share-token', (event, payload) => {
+  if (!isTaskPage(event) || typeof payload?.token !== 'string') return
+  if (!payload.token) taskSync.logout()
+  else if (taskSync.getToken() !== payload.token) {
     taskSync.applyToken(payload.token, payload.username || '')
-    // 关掉独立登录窗（如果还开着）
-    if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close()
-  } else {
-    taskSync.logout()
+    if (background) enterBackground()
   }
 })
 
 // 主应用窗口 preload 同步拉取 token，使 SPA 初始化时直接读到登录态，不再 reload。
 ipcMain.on('get-session', (event) => {
-  event.returnValue = taskSync
+  event.returnValue = isTaskPage(event) && taskSync
     ? { token: taskSync.getToken() || '', username: taskSync.getUsername() || '' }
     : null
 })
@@ -564,31 +559,19 @@ async function bootstrap() {
 
   protocol.handle(APP_SCHEME, handleAppRequest)
 
-  createBallWindow()
+  try {
+    const saved = JSON.parse(fs.readFileSync(preferenceFile(), 'utf8'))
+    if (typeof saved === 'boolean') ballPreference = saved
+  } catch {}
   createTray()
   createMainWebWindow()
-
-  if (!taskSync.hasToken()) showLoginWindow('')
-
   taskSync.start()
-
-  app.on('second-instance', () => {
-    if (loginWindow && !loginWindow.isDestroyed()) {
-      loginWindow.show()
-      loginWindow.focus()
-    } else if (!taskSync.hasToken()) {
-      showLoginWindow(taskSync.getUsername())
-    } else {
-      openMainWebWindow()
-    }
-  })
-
-  app.on('window-all-closed', () => {
-    // 悬浮球常驻：普通窗口全部关闭后不退出，仅托盘“退出悬浮球”会结束进程。
-    if (!quitHandled && (!ballWindow || ballWindow.isDestroyed())) createBallWindow()
-  })
+  app.on('second-instance', () => openMainWebWindow())
+  app.on('activate', () => openMainWebWindow())
+  app.on('window-all-closed', () => { /* 托盘保留应用入口 */ })
 
   app.on('before-quit', () => {
+    quitHandled = true
     if (taskSync) taskSync.stop()
     persistBallPosition()
   })

@@ -64,7 +64,7 @@ function createTaskSync({ apiBase, onState, onNotify }) {
       if (state.preview) names.push('悬浮球试播')
       message = names.length ? names.join('\n') : '有任务需要处理。'
     } else if (state.status === 'login') {
-      message = '尚未登录，请右键悬浮球选择“重新登录”。'
+      message = '请打开任务空间登录。'
     } else if (state.status === 'retrying') {
       message = '同步失败，将在 10 秒后重试。已同步的提醒仍会生效。'
     } else if (state.status === 'connecting') {
@@ -103,30 +103,9 @@ function createTaskSync({ apiBase, onState, onNotify }) {
     return { status: response.status, ok: response.ok, data }
   }
 
-  async function login(username, password) {
-    const result = await fetchJson('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
-    })
-    const token = result.data && result.data.accessToken
-    if (!result.ok || !token) {
-      throw new Error((result.data && (result.data.detail || result.data.message)) || '登录失败，请检查账号和密码。')
-    }
-    state.username = result.data.username || username
-    state.token = token
-    state.status = 'connecting'
-    state.total = 0
-    state.events = []
-    state.acknowledged = {}
-    state.notified = {}
-    state.since = Date.now()
-    persistSession()
-    emitState()
-    refreshNow()
-  }
-
   function logout() {
     state.token = ''
+    state.preview = false
     state.status = 'login'
     state.total = 0
     state.events = []
@@ -142,8 +121,10 @@ function createTaskSync({ apiBase, onState, onNotify }) {
       }
       return
     }
+    const token = state.token
     try {
-      const result = await fetchJson('/api/tasks', { token: state.token })
+      const result = await fetchJson('/api/tasks', { token })
+      if (token !== state.token) return
       if (result.status === 401 || result.status === 403) {
         logout()
         return
@@ -164,6 +145,7 @@ function createTaskSync({ apiBase, onState, onNotify }) {
       notifyDueEvents()
       emitState()
     } catch {
+      if (token !== state.token) return
       state.status = 'retrying'
       emitState()
     }
@@ -219,7 +201,6 @@ function createTaskSync({ apiBase, onState, onNotify }) {
   return {
     start,
     stop,
-    login,
     logout,
     snapshot,
     refreshNow,
